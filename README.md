@@ -1,0 +1,108 @@
+# Pocket GBA BIOS Dumper
+
+Dump the BIOS of **your own** Game Boy Advance, using only an **Analogue Pocket**
+and a **GBA link cable**. No flash cart, no PC link adapter.
+
+> **Status: work in progress. The full dump has not yet been tested on real hardware.**
+>
+> Verified so far:
+> - On the Pocket (firmware 2.7): the openFPGA GBA core boots with the free
+>   Cult-of-GBA BIOS, the host ROM runs, and SRAM and the log are saved to `.sav`.
+> - In mGBA 0.10.5 (two linked windows, host in **test mode**): HELLO,
+>   transfer of all 16388 bytes with 0 retries, matching CRC32 on both sides,
+>   SRAM write. The `.sav` CRC matches on the PC.
+> - Not yet tested: multiboot to a real GBA, and the real BIOS read.
+>
+> **Test mode:** press **L** instead of A on the start screen to skip multiboot.
+> Use this in an emulator: load `payload_mb.gba` directly as player 2.
+
+## Why
+
+The openFPGA GBA core for the Pocket needs `gba_bios.bin`. That file is
+Nintendo's copyrighted code, so you have to dump it from a console you own.
+The existing link cable dumper ([FIX94](https://github.com/FIX94/gba-link-cable-dumper))
+needs a GameCube or Wii. This project uses the Pocket itself as the host.
+
+## How it works (short)
+
+1. The Pocket runs the openFPGA GBA core with the free
+   [Cult-of-GBA BIOS](https://github.com/Cult-of-GBA/BIOS) and this host ROM.
+2. The host sends a small payload to the real GBA by **multiboot**, using a
+   software implementation, because the free BIOS has no `MultiBoot` SWI.
+3. The payload reads the GBA's BIOS and sends it back over the cable.
+4. The host writes it into SRAM. The Pocket stores that as a `.sav` file.
+5. `tools/verify-dump.ps1` extracts `gba_bios.bin` and checks its MD5.
+
+Details: [docs/PROTOCOL.md](docs/PROTOCOL.md)
+
+## What you need
+
+- Analogue Pocket with the openFPGA **Spiritualized GBA** core
+- Cult-of-GBA `bios.bin` as `Assets/gba/common/gba_bios.bin` (temporarily)
+- A GBA, DS or DS Lite. Remove the cartridge.
+- An original-style **GBA link cable** (AGB-005). GBC cables don't work in this mode.
+  - small **purple** plug -> **Pocket**
+  - large **grey** plug -> **GBA**
+
+## Usage
+
+1. Copy `pocket-gba-bios-dumper.gba` to `Assets/gba/common/` on the Pocket's SD card.
+2. Connect the cable, with no cartridge in the GBA.
+3. Start the ROM on the Pocket (openFPGA -> Game Boy Advance) and press **A**.
+4. Switch the GBA on. It should show the payload screen and a CRC32.
+5. Wait until the Pocket shows **CRC OK** and **Saved to SRAM**.
+6. **Quit the core** (Analogue button -> Quit), so the Pocket writes the `.sav`.
+7. On the PC:
+   ```powershell
+   .\tools\verify-dump.ps1 -SavPath "<SD>\Saves\gba\common\pocket-gba-bios-dumper.sav"
+   ```
+8. If the MD5 matches, replace `Assets/gba/common/gba_bios.bin` with the dumped file.
+
+The `.sav` file is named after the ROM file. If you renamed the `.gba`, use
+that name.
+
+### When something goes wrong
+
+The ROM writes a diagnostic log into its `.sav`. Quit the core first, even if
+the ROM seems stuck, then run:
+
+```powershell
+.\tools\read-log.ps1 -SavPath "<SD>\Saves\gba\common\pocket-gba-bios-dumper.sav"
+```
+
+If the start screen shows **SRAM: MISSING**, the core gave the ROM no save
+memory. Then neither the dump nor the log can be stored.
+
+## Building
+
+Requires [devkitPro](https://devkitpro.org/wiki/Getting_Started) (devkitARM + libtonc).
+
+On Windows, from PowerShell. This also works if the path contains spaces:
+
+```powershell
+.\tools\build.ps1
+```
+
+Or in the devkitPro MSYS2 shell, or on Linux/macOS (path without spaces):
+
+```sh
+make
+```
+
+Output: `host/pocket-gba-bios-dumper.gba`
+
+Every push is also built by GitHub Actions (`devkitpro/devkitarm` container).
+The ROM can be downloaded from the run's artifacts.
+
+## Legal
+
+This repository contains **no** Nintendo code and must never contain a BIOS dump.
+Dump only hardware you own. Don't share the resulting `gba_bios.bin`.
+
+## Credits
+
+See [NOTICE.md](NOTICE.md).
+
+## License
+
+MIT. See [LICENSE](LICENSE).

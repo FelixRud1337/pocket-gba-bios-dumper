@@ -1,0 +1,12 @@
+# Build output
+build/
+*.elf
+*.gba
+*.map
+*.o
+host/data/payload.bin
+
+# NEVER commit Nintendo code or save files
+gba_bios.bin
+*bios*.bin
+*.sav
