@@ -6,10 +6,15 @@
 #include <tonc.h>
 #include <string.h>
 
+// No nested serial IRQs inside the library: nesting is handled by the
+// interrupt dispatcher below (isr_master_nest), and the library must not
+// change REG_IME itself, because isr_master_nest restores whatever value the
+// handler leaves behind.
+#define LINK_CABLE_MULTIBOOT_ASYNC_DISABLE_NESTED_IRQ
 #include "LinkCableMultiboot.hpp"
 #include "payload_bin.h"   // generated from data/payload.bin (bin2o)
 
-#define DUMPER_VERSION "0.3.0"
+#define DUMPER_VERSION "0.3.1"
 
 // --- Save type tag: makes the core give this ROM 32 KiB of SRAM -----------
 extern "C" {
@@ -248,6 +253,8 @@ static bool sendPayload() {
 
   int lastState = -1;
   int lastPlayers = -1;
+  u32 detectRounds = 0;
+  constexpr u32 QUIET_AFTER_ROUNDS = 3;
   u32 lastPctLogged = 0;
   while (linkCableMultibootAsync->isSending()) {
     VBlankIntrWait();
@@ -256,15 +263,30 @@ static bool sendPayload() {
     int players = linkCableMultibootAsync->playerCount();
     u32 pct = linkCableMultibootAsync->getPercentage();
     if (state != lastState || players != lastPlayers) {
-      logStart();
-      logS("multiboot: state ");
-      logN((u32)state);
-      logS(", players ");
-      logN((u32)players);
-      logS(", ");
-      logN(pct);
-      logS("%");
-      logEnd();
+      // While no GBA answers, the library starts a new detection round about
+      // once per second (state 1 -> 2 -> 1 ...). Logging every round filled
+      // the log after about a minute, and the important lines (result, CRC)
+      // were lost. So only the first rounds are logged, then a short note
+      // every 30 rounds.
+      bool idle = state <= 2 && lastState >= 0 && lastState <= 2;
+      if (state == 1 && lastState >= 1)
+        detectRounds++;
+      if (!idle || detectRounds <= QUIET_AFTER_ROUNDS) {
+        logStart();
+        logS("multiboot: state ");
+        logN((u32)state);
+        logS(", players ");
+        logN((u32)players);
+        logS(", ");
+        logN(pct);
+        logS("%");
+        logEnd();
+      } else if (state == 1 && detectRounds % 30 == 0) {
+        logStart();
+        logS("multiboot: still waiting for the GBA, detection round ");
+        logN(detectRounds);
+        logEnd();
+      }
       lastState = state;
       lastPlayers = players;
     }
@@ -295,7 +317,8 @@ static bool sendPayload() {
   logStart();
   logS("multiboot: finished, result ");
   logN((u32)(int)result);
-  logS(" (0 = SUCCESS)");
+  logS(" (0 = SUCCESS), detection rounds ");
+  logN(detectRounds);
   logEnd();
   if (result != LinkCableMultiboot::Async::Result::SUCCESS) {
     print("\nMultiboot result: ");
@@ -466,9 +489,17 @@ int main() {
   (void)*(volatile const char*)saveTypeTag;
 
   timeStart();
-  irq_init(NULL);
-  irq_add(II_VBLANK, LINK_CABLE_MULTIBOOT_ASYNC_ISR_VBLANK);
+  // Interrupt dispatcher: isr_master_nest, NOT the default isr_master.
+  // isr_master acknowledges every pending interrupt but calls only the first
+  // handler. When the end of a serial transfer and VBlank happen at the same
+  // moment, the serial interrupt was lost, the multiboot stopped and
+  // restarted after 1 second (seen in the mGBA link test, see
+  // test/mgba-link/README.md). isr_master_nest acknowledges only the interrupt it
+  // handles, so the other one runs right after.
+  // Order = priority: SERIAL first, so VBlank never delays a transfer.
+  irq_init(isr_master_nest);
   irq_add(II_SERIAL, LINK_CABLE_MULTIBOOT_ASYNC_ISR_SERIAL);
+  irq_add(II_VBLANK, LINK_CABLE_MULTIBOOT_ASYNC_ISR_VBLANK);
 
   REG_DISPCNT = DCNT_MODE0 | DCNT_BG0;
   tte_init_se_default(0, BG_CBB(0) | BG_SBB(31));

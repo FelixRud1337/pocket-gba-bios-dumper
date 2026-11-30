@@ -100,7 +100,10 @@ static void serialIsr(void) {
 }
 
 int main(void) {
-  irq_init(NULL);
+  // isr_master_nest instead of the default isr_master: isr_master acknowledges
+  // all pending interrupts but calls only one handler, so a serial interrupt
+  // that arrives together with VBlank would be lost (see host/source/main.cpp).
+  irq_init(isr_master_nest);
   irq_add(II_VBLANK, NULL);
 
   REG_DISPCNT = DCNT_MODE0 | DCNT_BG0;
@@ -124,7 +127,7 @@ int main(void) {
   R_RCNT = 0;
   R_SIOCNT = SIOCNT_MULTI | SIOCNT_115200;
   R_SIOMLT_SEND = RPL_IDLE;
-  irq_add(II_SERIAL, serialIsr);
+  irq_set(II_SERIAL, serialIsr, 0);   // slot 0 = highest priority
   R_SIOCNT = SIOCNT_MULTI | SIOCNT_115200 | SIOCNT_IRQ;
 
   bool helloShown = false;

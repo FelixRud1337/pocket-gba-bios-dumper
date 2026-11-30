@@ -5,7 +5,7 @@ Two programs are involved:
 | Part | Runs on | Role |
 |---|---|---|
 | **host** (`host/`) | Analogue Pocket, openFPGA GBA core with the free Cult-of-GBA BIOS | Link master. Sends the payload by multiboot, then pulls the BIOS over the cable and writes it to cartridge SRAM (which the Pocket stores as a `.sav` file). |
-| **payload** (`payload/`) | Real GBA / DS / DS Lite, booted with **no cartridge** | Link slave. Reads its own BIOS with the `MidiKey2Freq` trick, then serves it byte by byte. |
+| **payload** (`payload/`) | Real GBA / GBA SP / Game Boy Micro, booted with **no cartridge** (the DS has no link port) | Link slave. Reads its own BIOS with the `MidiKey2Freq` trick, then serves it byte by byte. |
 
 ```
  Pocket (host, master)          GBA link cable (AGB-005)          GBA (payload, slave)
@@ -27,6 +27,16 @@ the Async variant here.**
 
 The receiving GBA runs its own original BIOS, which accepts the multiboot
 image and starts the payload from EWRAM.
+
+The Async variant starts the next 16-bit transfer from the serial interrupt.
+If one serial interrupt is lost, the transfer chain stops, the library restarts
+the multiboot after one second, and the GBA (still in the middle of receiving)
+will most likely not recover. So the host and the payload use libtonc's
+`isr_master_nest` as interrupt dispatcher, with the serial interrupt first.
+libtonc's default `isr_master` acknowledges every pending interrupt but calls
+only one handler, so a serial interrupt that arrives together with VBlank is
+lost. The mGBA link test showed exactly this (see
+[test/mgba-link/README.md](../test/mgba-link/README.md)).
 
 ## 2. Reading the BIOS (payload)
 
@@ -89,7 +99,9 @@ a millisecond timestamp:
 
 - boot, payload size
 - multiboot: state changes (`LinkCableMultiboot::Async::State`), player count,
-  progress, final result
+  progress, final result. While no GBA answers, the library starts a new
+  detection round about once per second; only the first 3 rounds are logged,
+  then one line every 30 rounds, so the log does not fill up while waiting.
 - transfer: HELLO replies, unexpected replies (first 20), progress every
   4096 bytes, total retries, the byte it got stuck at
 - CRC values, SRAM verify result, all errors

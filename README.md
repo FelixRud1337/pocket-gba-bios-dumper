@@ -11,6 +11,10 @@ and a **GBA link cable**. No flash cart, no PC link adapter.
 > - In mGBA 0.10.5 (two linked windows, host in **test mode**): HELLO,
 >   transfer of all 16388 bytes with 0 retries, matching CRC32 on both sides,
 >   SRAM write. The `.sav` CRC matches on the PC.
+> - In mGBA (headless link test, host in **normal mode**, button A): the full
+>   multiboot, the payload starting on the second GBA, the transfer and the
+>   CRC check. The second GBA uses a stand-in for the BIOS multiboot code,
+>   written from GBATEK. See [test/mgba-link](test/mgba-link/README.md).
 > - Not yet tested: multiboot to a real GBA, and the real BIOS read.
 >
 > **Test mode:** press **L** instead of A on the start screen to skip multiboot.
@@ -39,7 +43,8 @@ Details: [docs/PROTOCOL.md](docs/PROTOCOL.md)
 
 - Analogue Pocket with the openFPGA **Spiritualized GBA** core
 - Cult-of-GBA `bios.bin` as `Assets/gba/common/gba_bios.bin` (temporarily)
-- A GBA, DS or DS Lite. Remove the cartridge.
+- A GBA, GBA SP or Game Boy Micro (the DS and DS Lite have no link port).
+  Remove the cartridge.
 - An original-style **GBA link cable** (AGB-005). GBC cables don't work in this mode.
   - small **purple** plug -> **Pocket**
   - large **grey** plug -> **GBA**
@@ -90,6 +95,11 @@ make
 ```
 
 Output: `host/pocket-gba-bios-dumper.gba`
+
+### Emulator link test (optional, Linux)
+
+Runs the host in normal mode against a second emulated GBA in mGBA, including
+the real multiboot. See [test/mgba-link/README.md](test/mgba-link/README.md).
 
 Every push is also built by GitHub Actions (`devkitpro/devkitarm` container).
 The ROM can be downloaded from the run's artifacts.

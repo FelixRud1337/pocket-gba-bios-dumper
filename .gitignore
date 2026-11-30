@@ -10,3 +10,6 @@ host/data/payload.bin
 gba_bios.bin
 *bios*.bin
 *.sav
+
+# mGBA link test
+test/mgba-link/work/
