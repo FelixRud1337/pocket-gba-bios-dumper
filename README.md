@@ -3,19 +3,26 @@
 Dump the BIOS of **your own** Game Boy Advance, using only an **Analogue Pocket**
 and a **GBA link cable**. No flash cart, no PC link adapter.
 
-> **Status: work in progress. The full dump has not yet been tested on real hardware.**
+> **Status: tested on real hardware.** On 2026-12-01, v0.3.1 dumped the BIOS of a
+> real GBA on the first try, with an original Nintendo link cable (AGB-005).
 >
-> Verified so far:
-> - On the Pocket (firmware 2.7): the openFPGA GBA core boots with the free
->   Cult-of-GBA BIOS, the host ROM runs, and SRAM and the log are saved to `.sav`.
-> - In mGBA 0.10.5 (two linked windows, host in **test mode**): HELLO,
->   transfer of all 16388 bytes with 0 retries, matching CRC32 on both sides,
->   SRAM write. The `.sav` CRC matches on the PC.
+> Result of that run (Analogue Pocket, firmware 2.7):
+> - Multiboot: payload of 12080 bytes sent in about 3 seconds, result SUCCESS.
+> - Transfer: all 16388 bytes with 0 retries, in about 15 seconds.
+> - CRC32 `81977335` on both the GBA and the Pocket.
+> - MD5 of the dumped BIOS on the PC: `a860e8c0b6d573d191e4ec7db1b1e4f6`,
+>   which is the known GBA BIOS. The openFPGA GBA core boots with it and shows
+>   the original start screen.
+>
+> Also verified earlier:
+> - In mGBA 0.10.5 (two linked windows, host in **test mode**): the transfer
+>   and the CRC check.
 > - In mGBA (headless link test, host in **normal mode**, button A): the full
->   multiboot, the payload starting on the second GBA, the transfer and the
->   CRC check. The second GBA uses a stand-in for the BIOS multiboot code,
->   written from GBATEK. See [test/mgba-link](test/mgba-link/README.md).
-> - Not yet tested: multiboot to a real GBA, and the real BIOS read.
+>   multiboot and transfer, with a stand-in for the BIOS multiboot code written
+>   from GBATEK. See [test/mgba-link](test/mgba-link/README.md).
+>
+> Only tested with one GBA so far. Reports from a GBA SP or Game Boy Micro are
+> welcome.
 >
 > **Test mode:** press **L** instead of A on the start screen to skip multiboot.
 > Use this in an emulator: load `payload_mb.gba` directly as player 2.
