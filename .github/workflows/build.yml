@@ -23,3 +23,7 @@ jobs:
             host/pocket-gba-bios-dumper.gba
             tools/read-log.ps1
             tools/verify-dump.ps1
+            LICENSE
+            NOTICE.md
+            third_party/gba-link-connection/LICENSE
+            third_party/licenses/
