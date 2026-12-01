@@ -83,3 +83,46 @@ seconds and after 50 seconds. Output goes to `test/mgba-link/work/out/`:
 `linktest` options (environment variables): `PRESS_A` (frame), `BOOT_DELAY`
 (frames until the GBA listens), `MAX_SECONDS`, `PAYLOAD` (compare the received
 image), `RCV_ST` and `RCV_BOOTDELAY` (symbol addresses from `receiver.elf`).
+
+## Save dumper test
+
+`run-save-test.sh` runs the **save dumper** (`save-host/pocket-gba-save-dumper.gba`)
+against the save payload, once per save type, plus a cartridge without save
+memory:
+
+| Run | "Cartridge" (player 2) | Emulated save memory | Expected |
+|---|---|---|---|
+| sram | `receiver_save1.gba` (`SRAM_V113`) | SRAM 32 KiB, random data | host `.sav` = that data |
+| flash64 | `receiver_save2.gba` (`FLASH512_V131`) | Flash 64 KiB | same |
+| flash128 | `receiver_save3.gba` (`FLASH1M_V103`) | Flash 128 KiB (two banks) | same |
+| eeprom8k | `receiver_save4.gba` (`EEPROM_V124`) | EEPROM 8 KiB | same |
+| eeprom512 | `receiver_save4.gba` | EEPROM 512 B | same |
+| no-save | `receiver.gba` (no ID string) | none | host reports status 4 |
+
+The receiver ROM is the inserted cartridge: after the multiboot the payload
+reads the receiver's header and ID string and the save memory that the
+harness gave it (`SLAVE_SAVE_TYPE`, `SLAVE_SAVE`). The host gets mGBA's
+128 KiB Flash, like the Pocket core gives it for the `FLASH1M_V103` tag.
+
+```sh
+make
+for v in 1 2 3 4; do
+  make -C test/mgba-link/receiver TARGET=receiver_save$v BUILD=build_save$v SAVE_TAG_ID=$v
+done
+make -C test/mgba-link/receiver
+test/mgba-link/build-harness.sh
+test/mgba-link/run-save-test.sh            # optional argument: a BIOS for the host
+```
+
+Without an argument the host runs with mGBA's built-in BIOS instead of the
+Cult-of-GBA BIOS (`linktest` accepts `""` as BIOS path). That is enough here:
+the save dumper uses the same software multiboot as the BIOS dumper.
+
+Result on 2026-12-01 (mGBA commit 134f589): all 6 runs PASS, 0 retries.
+64 KiB took about 34 s of emulated time with one transfer per byte, so a
+128 KiB save should take roughly 1 to 3 minutes on hardware (mGBA's link
+timing is not exact).
+
+What it does **not** show: that a real GBA BIOS starts the multiboot with a
+cartridge inserted and START + SELECT held, real EEPROM / Flash chip timing,
+and the EEPROM size test on a real 512-byte chip.
