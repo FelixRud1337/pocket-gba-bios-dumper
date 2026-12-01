@@ -21,6 +21,10 @@ CFLAGS	:=	-g -Wall -O2 \
 		-mcpu=arm7tdmi -mtune=arm7tdmi \
 		$(ARCH)
 CFLAGS	+=	$(INCLUDE)
+# Save dumper tests: SAVE_TAG_ID=1..5 adds a save type ID string (see main.c)
+ifneq ($(strip $(SAVE_TAG_ID)),)
+CFLAGS	+=	-DSAVE_TAG_ID=$(SAVE_TAG_ID)
+endif
 CXXFLAGS	:=	$(CFLAGS) -fno-rtti -fno-exceptions
 ASFLAGS	:=	-g $(ARCH)
 LDFLAGS	=	-g $(ARCH) -Wl,-Map,$(notdir $*.map)

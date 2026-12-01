@@ -15,7 +15,13 @@
 //   RCV_BOOTDELAY=<hex> BOOT_DELAY=<frames>  "switch the GBA on later"
 //   PRESS_A=<frame>           frame at which A is pressed (default 90)
 //   MAX_SECONDS=<n>           give up after n emulated seconds (default 180)
+//   SAVE_MODE=1               the host is the SAVE dumper (pocket-gba-save-dumper)
+//   SLAVE_SAVE_TYPE=<n> SLAVE_SAVE=<file>  save memory of the emulated
+//                             cartridge (mGBA type: 1 SRAM, 2 FLASH512,
+//                             3 FLASH1M, 4 EEPROM 8K, 5 EEPROM512) and its content
+//   EXPECT_STATUS=<n>         save mode: status the host must report (default 1)
 // Exit code: 0 = CRC OK and payload image identical, 1 = failed, 2 = usage.
+// In SAVE_MODE: 0 = the host's .sav holds exactly SLAVE_SAVE.
 //
 // Build: see build-harness.sh. Links against libmgba (MPL-2.0).
 
@@ -56,6 +62,29 @@ static int maxFrames = 60 * 180;
 static uint32_t bootDelayAddr = 0, bootDelay = 0;
 static volatile int hostStatus = 0;   // SRAM 0x4008: 1 = CRC OK, 2 = mismatch
 static volatile int hostFrameAtStatus = 0;
+static int saveMode = 0;
+static uint8_t* expectedSave = NULL;
+static long expectedSize = 0;
+
+static uint8_t* hostFlash(void) {
+	struct GBA* gba = players[0].core->board;
+	return gba->memory.savedata.data;
+}
+
+// Save mode: 1 = OK, 2.. = failure status written by the host, 0 = not yet
+static int saveModeStatus(void) {
+	uint8_t* d = hostFlash();
+	if (!d) {
+		return 0;
+	}
+	if (memcmp(&d[0x10000], "PGSD", 4) == 0 && d[0x10004]) {
+		return d[0x10004];
+	}
+	if (expectedSize == 0x20000 && memcmp(d, expectedSave, expectedSize) == 0) {
+		return 1;   // a 128 KiB save fills the whole file, no meta block
+	}
+	return 0;
+}
 
 static uint32_t envHex(const char* name) {
 	const char* v = getenv(name);
@@ -98,11 +127,19 @@ static void hostFrame(struct mCoreThread* t) {
 		savePng(p, name);
 	}
 	char magic[4];
-	for (int i = 0; i < 4; i++) {
-		magic[i] = p->core->rawRead8(p->core, 0x0E004000 + i, -1);
+	int status = 0;
+	if (saveMode) {
+		if (f % 30 == 0) {
+			status = saveModeStatus();
+		}
+		memcpy(magic, "PGBD", 4);
+	} else {
+		for (int i = 0; i < 4; i++) {
+			magic[i] = p->core->rawRead8(p->core, 0x0E004000 + i, -1);
+		}
+		status = p->core->rawRead8(p->core, 0x0E004008, -1);
 	}
-	int status = p->core->rawRead8(p->core, 0x0E004008, -1);
-	if (!hostStatus && memcmp(magic, "PGBD", 4) == 0 && (status == 1 || status == 2)) {
+	if (!hostStatus && memcmp(magic, "PGBD", 4) == 0 && status >= 1) {
 		hostStatus = status;
 		hostFrameAtStatus = f;
 	}
@@ -178,9 +215,35 @@ int main(int argc, char** argv) {
 		bootDelay = strtoul(getenv("BOOT_DELAY"), NULL, 0);
 	}
 
-	if (!setup(&players[0], argv[1], argv[2], 0) || !setup(&players[1], argv[3], NULL, 1)) {
+	if (!setup(&players[0], argv[1], argv[2][0] ? argv[2] : NULL, 0) || !setup(&players[1], argv[3], NULL, 1)) {
 		fprintf(stderr, "could not load the ROMs or the BIOS\n");
 		return 2;
+	}
+	saveMode = getenv("SAVE_MODE") && atoi(getenv("SAVE_MODE"));
+	if (saveMode) {
+		// The Pocket core gives the save dumper 128 KiB Flash (FLASH1M_V103 tag)
+		GBASavedataForceType(&((struct GBA*) players[0].core->board)->memory.savedata, GBA_SAVEDATA_FLASH1M);
+		const char* type = getenv("SLAVE_SAVE_TYPE");
+		const char* file = getenv("SLAVE_SAVE");
+		if (!type || !file) {
+			fprintf(stderr, "SAVE_MODE needs SLAVE_SAVE_TYPE and SLAVE_SAVE\n");
+			return 2;
+		}
+		struct GBASavedata* sd = &((struct GBA*) players[1].core->board)->memory.savedata;
+		GBASavedataForceType(sd, atoi(type));
+		FILE* ef = fopen(file, "rb");
+		if (!ef) {
+			return 2;
+		}
+		expectedSave = malloc(0x20000);
+		expectedSize = fread(expectedSave, 1, 0x20000, ef);
+		fclose(ef);
+		struct VFile* vf = VFileOpen(file, O_RDONLY);
+		if (!vf || !GBASavedataLoad(sd, vf)) {
+			fprintf(stderr, "could not load %s into the cartridge save\n", file);
+			return 2;
+		}
+		vf->close(vf);
 	}
 	players[0].thread.frameCallback = hostFrame;
 	players[1].thread.frameCallback = slaveFrame;
@@ -205,6 +268,27 @@ int main(int argc, char** argv) {
 	mCoreThreadInterrupt(&players[0].thread);
 	struct mCore* h = players[0].core;
 	char path[512];
+	if (saveMode) {
+		uint8_t* d = hostFlash();
+		snprintf(path, sizeof(path), "%s/host.sav", outdir);
+		FILE* sf = fopen(path, "wb");
+		fwrite(d, 1, 0x20000, sf);
+		fclose(sf);
+		if (memcmp(&d[0x10000], "PGSD", 4) == 0) {
+			printf("--- host log (Flash 0x10100) ---\n%.*s--- end of host log ---\n", 0xFF00, (const char*) &d[0x10100]);
+			printf("meta: status %d, type %d, size %u\n", d[0x10004], d[0x10005],
+			       d[0x10008] | d[0x10009] << 8 | d[0x1000A] << 16);
+		} else {
+			printf("(128 KiB save: no meta block / log in the host's .sav)\n");
+		}
+		bool same = memcmp(d, expectedSave, expectedSize) == 0;
+		printf("host .sav first %ld bytes %s the cartridge save\n", expectedSize, same ? "MATCH" : "DO NOT MATCH");
+		int expect = getenv("EXPECT_STATUS") ? atoi(getenv("EXPECT_STATUS")) : 1;
+		bool pass = hostStatus == expect && (expect != 1 || same);
+		printf("host status: %d (1 = OK, 4 = no save found, 5 = failed), expected %d\nRESULT: %s\n", hostStatus, expect, pass ? "PASS" : "FAIL");
+		fflush(stdout);
+		_exit(pass ? 0 : 1);
+	}
 	snprintf(path, sizeof(path), "%s/host.sav", outdir);
 	FILE* f = fopen(path, "wb");
 	for (uint32_t a = 0; a < 0x8000; a++) {

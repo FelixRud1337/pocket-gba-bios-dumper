@@ -12,7 +12,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Build payload and host ROM
+      - name: Build both ROMs (BIOS dumper and save dumper)
         run: make
 
       - name: Upload ROM
@@ -21,6 +21,9 @@ jobs:
           name: pocket-gba-bios-dumper
           path: |
             host/pocket-gba-bios-dumper.gba
+            save-host/pocket-gba-save-dumper.gba
+            tools/extract-save.ps1
+            docs/SAVE-DUMPER.md
             tools/read-log.ps1
             tools/verify-dump.ps1
             LICENSE

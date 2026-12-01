@@ -27,6 +27,27 @@ and a **GBA link cable**. No flash cart, no PC link adapter.
 > **Test mode:** press **L** instead of A on the start screen to skip multiboot.
 > Use this in an emulator: load `payload_mb.gba` directly as player 2.
 
+## New: save dumper (v0.4.0, emulator tested only)
+
+A second ROM, `pocket-gba-save-dumper.gba`, backs up the **save of a game
+cartridge** inserted in the real GBA, over the same cable. It supports SRAM,
+Flash 64 KiB, **Flash 128 KiB** (e.g. Pokémon Emerald, which the Pocket's
+cartridge tools cannot back up) and EEPROM. It never writes to the cartridge.
+
+1. Insert the game into the GBA (switched off). Connect the cable as below.
+2. Start `pocket-gba-save-dumper` on the Pocket and press **A**.
+3. Hold **START + SELECT** on the GBA and switch it on. The GBA skips the
+   game and receives the payload, which shows the game and the save type.
+4. Wait for **CRC OK** and **Saved**, then quit the core.
+5. On the PC:
+   ```powershell
+   .\tools\extract-save.ps1 -SavPath "<SD>\Saves\gba\common\pocket-gba-save-dumper.sav" -OutPath ".\My Game.sav"
+   ```
+
+Tested in the mGBA link test with all save types; **not yet on real
+hardware**. Try it first with a cartridge whose save you don't need.
+Details: [docs/SAVE-DUMPER.md](docs/SAVE-DUMPER.md)
+
 ## Why
 
 The openFPGA GBA core for the Pocket needs `gba_bios.bin`. That file is
@@ -101,12 +122,13 @@ Or in the devkitPro MSYS2 shell, or on Linux/macOS (path without spaces):
 make
 ```
 
-Output: `host/pocket-gba-bios-dumper.gba`
+Output: `host/pocket-gba-bios-dumper.gba` and `save-host/pocket-gba-save-dumper.gba`
 
 ### Emulator link test (optional, Linux)
 
 Runs the host in normal mode against a second emulated GBA in mGBA, including
-the real multiboot. See [test/mgba-link/README.md](test/mgba-link/README.md).
+the real multiboot. `run-save-test.sh` does the same for the save dumper with
+every save type. See [test/mgba-link/README.md](test/mgba-link/README.md).
 
 Every push is also built by GitHub Actions (`devkitpro/devkitarm` container).
 The ROM can be downloaded from the run's artifacts.

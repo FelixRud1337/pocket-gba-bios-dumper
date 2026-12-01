@@ -12,6 +12,22 @@
 
 #include <tonc.h>
 
+// Save dumper tests: the "cartridge" (this ROM) carries the ID string of a
+// save library, like a real game, so the save payload detects the save type.
+// The test harness gives the emulated cartridge the matching save memory.
+#if defined(SAVE_TAG_ID)
+#if SAVE_TAG_ID == 1
+#define SAVE_TAG "SRAM_V113"
+#elif SAVE_TAG_ID == 2
+#define SAVE_TAG "FLASH512_V131"
+#elif SAVE_TAG_ID == 3
+#define SAVE_TAG "FLASH1M_V103"
+#else
+#define SAVE_TAG "EEPROM_V124"
+#endif
+__attribute__((used, aligned(4))) const char saveTag[] = SAVE_TAG;
+#endif
+
 #define R_SIOMULTI0   (*(vu16*)0x04000120)
 #define R_SIOCNT      (*(vu16*)0x04000128)
 #define R_SIOMLT_SEND (*(vu16*)0x0400012A)
@@ -217,6 +233,9 @@ static IWRAM_CODE __attribute__((target("arm"))) void irqHandler(void) {
 }
 
 int main(void) {
+#if defined(SAVE_TAG_ID)
+  (void)*(volatile const char*)saveTag;
+#endif
   st.magic = 0x31564352;   // "RCV1"
   st.phase = PH_DETECT;
   st.cc = 0x5A;            // the BIOS uses random values here
