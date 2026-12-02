@@ -2,6 +2,15 @@
 
 Dump the BIOS of **your own** Game Boy Advance, using only an **Analogue Pocket**
 and a **GBA link cable**. No flash cart, no PC link adapter.
+It can also back up the **save of a game cartridge** (SRAM, Flash 64/128 KiB, EEPROM).
+
+**Download:** see [Releases](../../releases). ·
+🇩🇪 **Deutsche Schritt-für-Schritt-Anleitung:** [docs/ANLEITUNG.md](docs/ANLEITUNG.md)
+
+![A GBA SP and an Analogue Pocket connected by a link cable, both showing BIOS CRC32 81977335](docs/images/bios-dump-gba-sp-and-pocket.jpg)
+
+*First real run (2026-12-01): the GBA SP (left) sent its BIOS to the Pocket
+(right). Both show the same CRC32, `81977335`.*
 
 > **Status: tested on real hardware.** On 2026-12-01, v0.3.1 dumped the BIOS of a
 > real **GBA SP** on the first try, with an original Nintendo link cable (AGB-005).
@@ -39,6 +48,7 @@ cartridge tools cannot back up) and EEPROM. It never writes to the cartridge.
 3. Hold **START + SELECT** on the GBA and switch it on. The GBA skips the
    game and receives the payload, which shows the game and the save type.
 4. Wait for **CRC OK** and **Saved**, then quit the core.
+   For a 128 KiB save, note the CRC32 shown on the Pocket.
 5. On the PC:
    ```powershell
    .\tools\extract-save.ps1 -SavPath "<SD>\Saves\gba\common\pocket-gba-save-dumper.sav" -OutPath ".\My Game.sav"
@@ -52,6 +62,14 @@ Tested in the mGBA link test with all save types, and on a real **GBA SP**
 | Rayman Raving Rabbids (BQ3P) | EEPROM 512 B | CRC `326E684E` on GBA and Pocket, 0 retries |
 | NES Classic: The Legend of Zelda (FZLE) | EEPROM 8 KiB | CRC `64EBBCB6`, 0 retries, 4.2 s, **byte-identical** to the save dumped by CartTools in the Pocket's cartridge slot |
 | Pokémon Emerald, German (BPED) | **Flash 128 KiB** | CRC `AFB8B2FF` on GBA, Pocket and in the `.sav` on the SD card; 30 of 32 sectors carry the game's save signature; transfer took about 1 minute |
+
+<p>
+<img src="docs/images/save-dump-gba-sp-payload.jpg" width="48%" alt="GBA SP screen: Save Dumper v0.4.1, Pokemon Emerald, Flash 128 KB, CRC32 AFB8B2FF, both reads identical">
+<img src="docs/images/save-dump-pocket-crc-ok.jpg" width="48%" alt="Pocket screen: CRC32 GBA and Pocket both AFB8B2FF, CRC OK, Saved">
+</p>
+
+*Pokémon Emerald (German), Flash 128 KiB: the GBA SP reads the save twice
+(left), the Pocket receives it and checks the CRC32 (right).*
 
 SRAM and Flash 64 KiB are only emulator tested so far.
 Details: [docs/SAVE-DUMPER.md](docs/SAVE-DUMPER.md)
@@ -87,11 +105,14 @@ Details: [docs/PROTOCOL.md](docs/PROTOCOL.md)
 
 ## Usage
 
+There is a German guide with photos and a troubleshooting table in
+[docs/ANLEITUNG.md](docs/ANLEITUNG.md).
+
 1. Copy `pocket-gba-bios-dumper.gba` to `Assets/gba/common/` on the Pocket's SD card.
 2. Connect the cable, with no cartridge in the GBA.
 3. Start the ROM on the Pocket (openFPGA -> Game Boy Advance) and press **A**.
 4. Switch the GBA on. It should show the payload screen and a CRC32.
-5. Wait until the Pocket shows **CRC OK** and **Saved to SRAM**.
+5. Wait until the Pocket shows **CRC OK** and **Saved to SRAM** (photo at the top).
 6. **Quit the core** (Analogue button -> Quit), so the Pocket writes the `.sav`.
 7. On the PC:
    ```powershell
@@ -140,6 +161,13 @@ every save type. See [test/mgba-link/README.md](test/mgba-link/README.md).
 
 Every push is also built by GitHub Actions (`devkitpro/devkitarm` container).
 The ROM can be downloaded from the run's artifacts.
+
+### Making a release
+
+Actions → **Release** → *Run workflow* (enter the tag, e.g. `v0.4.1`), or push
+a tag `v*`. The workflow builds both ROMs, packs them with the tools, guides and
+licences into `pocket-gba-dumper-<tag>.zip`, and creates a **draft** release.
+Nothing is published until you open the draft and press *Publish release*.
 
 ## Legal
 
