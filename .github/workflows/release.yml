@@ -1,0 +1,70 @@
+name: Release
+
+# Builds both ROMs and creates a DRAFT release with a ready-to-use zip.
+# A draft is only visible to repository members. It is published only when
+# someone opens it on GitHub and presses "Publish release".
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Version tag, e.g. v0.4.1"
+        required: true
+        default: "v0.4.1"
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container: devkitpro/devkitarm:latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build both ROMs
+        run: make
+      - uses: actions/upload-artifact@v4
+        with:
+          name: roms
+          path: |
+            host/pocket-gba-bios-dumper.gba
+            save-host/pocket-gba-save-dumper.gba
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: roms
+          path: roms
+      - name: Pack zip
+        env:
+          TAG: ${{ github.event.inputs.tag || github.ref_name }}
+        run: |
+          set -e
+          D="pocket-gba-dumper-$TAG"
+          mkdir -p "$D/tools" "$D/docs/images" "$D/licenses"
+          cp roms/host/pocket-gba-bios-dumper.gba roms/save-host/pocket-gba-save-dumper.gba "$D/"
+          cp tools/verify-dump.ps1 tools/read-log.ps1 tools/extract-save.ps1 "$D/tools/"
+          cp README.md LICENSE NOTICE.md "$D/"
+          cp docs/GUIDE.md docs/SAVE-DUMPER.md docs/PROTOCOL.md "$D/docs/"
+          cp docs/images/*.jpg "$D/docs/images/"
+          cp third_party/gba-link-connection/LICENSE "$D/licenses/gba-link-connection.txt"
+          cp third_party/licenses/*.txt "$D/licenses/"
+          (cd "$D" && sha256sum *.gba > SHA256SUMS.txt)
+          zip -r "$D.zip" "$D"
+          echo "ZIP=$D.zip" >> "$GITHUB_ENV"
+          echo "TAG=$TAG" >> "$GITHUB_ENV"
+      - name: Create draft release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ env.TAG }}
+          name: Pocket GBA Dumper ${{ env.TAG }}
+          target_commitish: ${{ github.sha }}
+          draft: true
+          body_path: docs/RELEASE-NOTES.md
+          files: ${{ env.ZIP }}

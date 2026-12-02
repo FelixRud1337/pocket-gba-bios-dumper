@@ -125,7 +125,7 @@ each successful run.
   (`run-save-test.sh`).
 - Real hardware (GBA SP, AGB-005): EEPROM 512 B (Rayman Raving Rabbids) and
   EEPROM 8 KiB (NES Classic Zelda, byte-identical to the CartTools dump),
-  both 0 retries. Flash 128 KiB (Pokémon Emerald, German): CRC `AFB8B2FF`
+  both 0 retries. Flash 128 KiB (Pokémon Emerald): CRC `AFB8B2FF`
   on GBA, Pocket and in the `.sav`; the Pocket core does give the ROM
   128 KiB Flash and accepts the sector erase. SRAM and Flash 64 KiB: not yet.
 - If the payload shows "No cartridge found", it now also shows what it reads

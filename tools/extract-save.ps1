@@ -14,7 +14,7 @@
   - Error: only the marker block and the log are there (status 2-5).
 
 .EXAMPLE
-  .\tools\extract-save.ps1 -SavPath "F:\Saves\gba\common\pocket-gba-save-dumper.sav" -OutPath ".\Pokemon Smaragd.sav"
+  .\tools\extract-save.ps1 -SavPath "F:\Saves\gba\common\pocket-gba-save-dumper.sav" -OutPath ".\Pokemon Emerald.sav"
 
 .EXAMPLE
   .\tools\extract-save.ps1 -SavPath "F:\Saves\gba\common\pocket-gba-save-dumper.sav" -ShowLog
