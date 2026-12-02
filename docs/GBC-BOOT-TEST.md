@@ -118,9 +118,11 @@ showed the screen below.
   skipped every time.
 - The start registers differ between the first run and the others. They are
   probably left-over values, not an effect of the bits (not verified).
-- Settings `0xx` (bit 3 clear) were not run: the real boot ROM starts, finds
-  no cartridge logo and stops before the test program can run, so nothing
-  can be read with them.
+- `000` (bit 3 clear, `0x0D000020`): no beep from the test program, a white
+  square on black, then black, then the start sound of the GBC boot ROM. The
+  real boot ROM runs, finds no cartridge and stops before the test program
+  can run, so nothing can be read this way. The other `0xx` settings were not
+  run for this reason.
 
 **Conclusion:** this register does not give software access to the GBC boot
 ROM on a GBA SP, at least not with bits 1-3.
