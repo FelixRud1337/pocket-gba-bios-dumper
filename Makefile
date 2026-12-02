@@ -1,11 +1,12 @@
 # Builds both tools. Each payload is built first and embedded into its host ROM.
 #   host/pocket-gba-bios-dumper.gba       reads the GBA BIOS
 #   save-host/pocket-gba-save-dumper.gba  reads a cartridge save (read only)
+#   gbc-test/host/pocket-gbc-boot-test.gba  GBC boot ROM experiment (research)
 # Run from the devkitPro MSYS2 shell (or any shell with devkitARM + libtonc).
 
-.PHONY: all payload host save-payload save-host clean
+.PHONY: all payload host save-payload save-host gbc-payload gbc-test clean
 
-all: host save-host
+all: host save-host gbc-test
 
 payload:
 	@$(MAKE) --no-print-directory -C payload
@@ -27,9 +28,21 @@ save-host: save-payload
 	@echo
 	@echo "Built: save-host/pocket-gba-save-dumper.gba"
 
+gbc-payload:
+	@$(MAKE) --no-print-directory -C gbc-test/payload
+
+gbc-test: gbc-payload
+	@mkdir -p gbc-test/host/data
+	@cp gbc-test/payload/gbc_payload_mb.gba gbc-test/host/data/payload.bin
+	@$(MAKE) --no-print-directory -C gbc-test/host
+	@echo
+	@echo "Built: gbc-test/host/pocket-gbc-boot-test.gba"
+
 clean:
 	@$(MAKE) --no-print-directory -C payload clean
 	@$(MAKE) --no-print-directory -C host clean
 	@$(MAKE) --no-print-directory -C save-payload clean
 	@$(MAKE) --no-print-directory -C save-host clean
-	@rm -f host/data/payload.bin save-host/data/payload.bin
+	@$(MAKE) --no-print-directory -C gbc-test/payload clean
+	@$(MAKE) --no-print-directory -C gbc-test/host clean
+	@rm -f host/data/payload.bin save-host/data/payload.bin gbc-test/host/data/payload.bin
