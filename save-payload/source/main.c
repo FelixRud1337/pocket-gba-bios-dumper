@@ -362,7 +362,7 @@ int main(void) {
   tte_init_se_default(0, BG_CBB(0) | BG_SBB(31));
   tte_erase_screen();
   tte_set_pos(0, 0);
-  tte_write("Pocket GBA Save Dumper\n(payload, read only)\n\n");
+  tte_write("Save Dumper v0.4.1 payload\n(read only)\n\n");
 
   // Answer the Pocket right away ("busy"), so it knows the GBA is alive.
   R_RCNT = 0;
@@ -376,16 +376,44 @@ int main(void) {
   bool headerOk = cartHeaderOk();
   if (!headerOk) {
     tte_write("No cartridge found.\n\nSwitch the GBA off, insert\nthe cartridge, then hold\nSTART + SELECT while\nswitching it on.\n");
+    // Diagnostics: show what the GBA actually reads from the cartridge bus.
+    // Without a cartridge ("open bus") the halfwords count up (0x0050,
+    // 0x0051, ... at 0xA0); with a cartridge the title and code appear.
+    u32 frame = 0;
     while (!headerOk) {
       VBlankIntrWait();
       headerOk = cartHeaderOk();
+      if (frame++ % 30 == 0) {
+        char hex[9];
+        tte_set_pos(0, 8 * 11);
+        tte_write("Read at 0xA0:\n");
+        for (int i = 0; i < 4; i++) {
+          hex32(hex, ROM32[(0xA0 >> 2) + i]);
+          tte_write(hex);
+          tte_write(i == 3 ? "\n" : " ");
+        }
+        char t[17];
+        for (int i = 0; i < 16; i++) {
+          u8 ch = ROM8[0xA0 + i];
+          t[i] = (ch >= 0x20 && ch <= 0x7E) ? (char)ch : '.';
+        }
+        t[16] = '\0';
+        tte_write(t);
+        u8 sum = 0;
+        for (u32 i = 0xA0; i <= 0xBC; i++)
+          sum += ROM8[i];
+        hex32(hex, ((u32)ROM8[0xB2] << 16) | ((u32)ROM8[0xBD] << 8) | (u8)(0 - (0x19 + sum)));
+        tte_write("\nB2/BD/sum: ");
+        tte_write(&hex[2]);
+        tte_write("  ");
+      }
     }
     // Give the contacts a moment to settle.
     for (int f = 0; f < 60; f++)
       VBlankIntrWait();
     tte_erase_screen();
     tte_set_pos(0, 0);
-    tte_write("Pocket GBA Save Dumper\n(payload, read only)\n\n");
+    tte_write("Save Dumper v0.4.1 payload\n(read only)\n\n");
   }
 
   R_WAITCNT = 0x4317;   // the usual game setting: faster ROM reads

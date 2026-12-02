@@ -13,7 +13,7 @@
 #include "LinkCableMultiboot.hpp"
 #include "payload_bin.h"   // generated from data/payload.bin (bin2o)
 
-#define DUMPER_VERSION "0.4.0"
+#define DUMPER_VERSION "0.4.1"
 
 // --- Save type tag: makes the core give this ROM 128 KiB of Flash ----------
 extern "C" {
