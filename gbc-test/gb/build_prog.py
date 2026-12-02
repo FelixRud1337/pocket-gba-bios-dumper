@@ -17,8 +17,10 @@ see docs/GBC-BOOT-TEST.md):
     lives in VRAM), and switch sound on (a beep per frame = sign of life),
  3. send a frame over the serial port, forever:
       "GBCT", variant, registers (10), 0x0000-0x08FF, 0xFF00-0xFF7F, sum16.
-    The Game Boy is the serial SLAVE (external clock); the Pocket clocks
-    every byte.
+    The Game Boy is the serial MASTER (internal clock, 8192 Hz) and pauses
+    about 1 ms between bytes; the Pocket listens as slave. (v0.1.3 had the
+    Pocket as master, but on real hardware its clock never reached the GBA
+    SP: the program beeped once and waited forever for the first byte.)
 
 Instruction encodings are from the public Pan Docs CPU instruction table.
 """
@@ -30,7 +32,7 @@ HRAM_REGS = 0xFF80          # A F B C D E H L SPlo SPhi
 FRAME_MAGIC = b"GBCT"
 DUMP_START, DUMP_LEN = 0x0000, 0x0900
 IO_START, IO_LEN = 0xFF00, 0x0080
-DELAY_LOOPS = 16            # ~64 machine cycles before re-arming the serial port
+DELAY_LOOPS = 0             # 0 = 256 loops, ~1 ms pause between bytes (Pocket re-arms)
 
 
 def lo(v): return v & 0xFF
@@ -106,7 +108,7 @@ def program():
     a.label("lcd_off")
     # sound on: a short beep at the start of every frame shows on real
     # hardware that the program runs (one beep = it runs but no serial clock
-    # arrives; a beep about every second = frames are being sent)
+    # arrives; a beep about every 5 seconds = frames are being sent)
     a.db(0x3E, 0x80, 0xE0, 0x26)                # NR52 = $80  sound on
     a.db(0x3E, 0x77, 0xE0, 0x24)                # NR50 = $77  full volume
     a.db(0x3E, 0x11, 0xE0, 0x25)                # NR51 = $11  channel 1 left+right
@@ -142,9 +144,9 @@ def program():
     a.jr(0x20, "send_block")                    # jr nz,send_block
     a.db(0xC9)                                  # ret
 
-    # send: A = byte. Adds it to the checksum DE, waits a little (so the
-    # serial port is never armed in the middle of a byte the Pocket is
-    # clocking), then arms the port as slave and waits for the Pocket.
+    # send: A = byte. Adds it to the checksum DE, pauses about 1 ms (so the
+    # Pocket has time to get ready for the next byte), then sends the byte
+    # with the internal clock and waits until it is out.
     a.label("send")
     a.db(0xE0, 0x01)                            # ldh [SB],a
     a.db(0x83)                                  # add a,e
@@ -156,7 +158,7 @@ def program():
     a.label("delay")
     a.db(0x3D)                                  # dec a
     a.jr(0x20, "delay")                         # jr nz,delay
-    a.db(0x3E, 0x80)                            # ld a,$80  start, external clock
+    a.db(0x3E, 0x81)                            # ld a,$81  start, internal clock
     a.db(0xE0, 0x02)                            # ldh [SC],a
     a.label("wait_serial")
     a.db(0xF0, 0x02)                            # ldh a,[SC]

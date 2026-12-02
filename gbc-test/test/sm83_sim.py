@@ -4,10 +4,10 @@
 No emulator models the GBA's built-in GBC mode, so this script checks the
 program on its own: a minimal SM83 interpreter (only the instructions the
 program uses) runs it the way it starts on the GBA SP (CPU at 0x0000, empty
-cartridge area of zeros = a slide of NOPs into VRAM at 0x8000), while a
-simulated Pocket clocks the serial port as master. The bytes the Pocket
-receives are written to a file and checked by test_frame.c with the same
-parser the Pocket uses.
+cartridge area of zeros = a slide of NOPs into VRAM at 0x8000). The program
+sends with its internal serial clock; a simulated Pocket starts listening at
+a random moment. The bytes the Pocket receives are written to a file and
+checked by test_frame.c with the same parser the Pocket uses.
 
 usage: sm83_sim.py <gbc_prog.h> <out.bin> <seed> <scenario>
   scenario "empty": cartridge area reads 0x00 (expected on the GBA SP)
@@ -22,8 +22,7 @@ import re
 import sys
 
 GB_HZ = 1048576          # machine cycles per second (normal speed)
-BIT_CYCLES = 4           # Pocket internal clock 256 KiHz -> 4 machine cycles per bit
-BYTE_PERIOD = 330        # Pocket waits ~300 us between bytes (330 cycles ~ 315 us)
+BYTE_CYCLES = 8 * 128    # internal clock 8192 Hz -> 128 machine cycles per bit
 
 
 def load_prog(path):
@@ -42,7 +41,8 @@ class GB:
         self.mem[0xFF40] = lcdc
         self.a, self.f, self.b, self.c, self.d, self.e, self.h, self.l = regs
         self.sp, self.pc, self.cycles = sp, 0, 0
-        self.armed, self.bits = False, 0
+        self.done_at = 0
+        self.sent = []       # (start cycle, byte)
 
     # --- memory with the few registers that matter ---
     def rd(self, addr):
@@ -50,7 +50,7 @@ class GB:
         if addr == 0xFF44:
             return (self.cycles // 114) % 154 if self.mem[0xFF40] & 0x80 else 0
         if addr == 0xFF02:
-            return (0x80 if self.armed else 0) | 0x7C
+            return (0x80 if self.cycles < self.done_at else 0) | 0x7E
         if 0x8000 <= addr < 0xA000 and self.mem[0xFF40] & 0x80:
             # LCD on: VRAM is readable only outside mode 3; keep it simple
             ly = (self.cycles // 114) % 154
@@ -62,9 +62,9 @@ class GB:
         addr &= 0xFFFF
         if addr < 0x8000:
             return
-        if addr == 0xFF02:
-            self.armed = bool(v & 0x80) and not (v & 1)
-            self.bits = 0
+        if addr == 0xFF02 and (v & 0x81) == 0x81:
+            self.sent.append((self.cycles, self.mem[0xFF01]))
+            self.done_at = self.cycles + BYTE_CYCLES
         self.mem[addr] = v & 0xFF
 
     def fetch(self):
@@ -75,17 +75,6 @@ class GB:
     def fetch16(self):
         lo = self.fetch()
         return lo | (self.fetch() << 8)
-
-    # --- serial: one clock edge from the master ---
-    def serial_edge(self, master_bit):
-        if not self.armed:
-            return 1
-        out = self.mem[0xFF01] >> 7
-        self.mem[0xFF01] = ((self.mem[0xFF01] << 1) | master_bit) & 0xFF
-        self.bits += 1
-        if self.bits == 8:
-            self.armed = False
-        return out
 
     def flags(self, z, n, h, c):
         self.f = (z << 7) | (n << 6) | (h << 5) | (c << 4)
@@ -176,20 +165,13 @@ def main():
     if scenario == "visible":
         gb.pc = 0x8000   # pattern is data to read, not code to slide through
 
-    received = bytearray()
-    t_next = rnd.randrange(0, 40000)       # Pocket starts at a random moment
+    t_listen = rnd.randrange(0, 2000000)    # Pocket starts listening at a random moment
     target_bytes = 3 * 2449 + 200
-    while len(received) < target_bytes:
-        edges = [t_next + k * BIT_CYCLES for k in range(8)]
-        byte = 0
-        for t in edges:
-            while gb.cycles < t:
-                gb.step()
-            byte = (byte << 1) | gb.serial_edge(0)
-        received.append(byte)
-        t_next = edges[-1] + BYTE_PERIOD
-        if gb.cycles > 60 * GB_HZ:
+    while len(gb.sent) < target_bytes or gb.sent[-1][0] < t_listen:
+        gb.step()
+        if gb.cycles > 120 * GB_HZ:
             raise RuntimeError("simulation ran too long")
+    received = bytearray(b for t, b in gb.sent if t >= t_listen)[:target_bytes]
 
     open(out_path, "wb").write(received)
     a, f, b, c, d, e, h, l = regs

@@ -64,7 +64,9 @@ build needs only devkitARM. It:
    boot ROM run, A is `0x11` on a GBC; the values show what ran before),
 2. switches the LCD off during VBlank (the CPU cannot read VRAM while the
    LCD draws, and the program itself is in VRAM),
-3. sends frames forever as the **serial slave** (external clock).
+3. beeps at the start of every frame (sign of life on real hardware) and
+   sends frames forever as the **serial master** (internal clock, 8192 Hz,
+   about 1 ms pause between bytes).
 
 Frame (see `gbc-test/common/frame.h`):
 
@@ -77,18 +79,16 @@ Frame (see `gbc-test/common/frame.h`):
 | 128 | GB I/O `0xFF00-0xFF7F` (LCDC, KEY1, `FF50` boot ROM lock, ...) |
 | 2 | 16-bit sum of the 2443 bytes after the magic, little endian |
 
-Before it arms the serial port for the next byte, the program waits about
-64 machine cycles. So if it is ever armed in the middle of a byte the Pocket
-is clocking, it is back in step after one byte. The Pocket waits about
-300 us between bytes, which leaves enough time for the program.
+The pause between bytes gives the Pocket time to get ready for the next byte.
+A frame takes about 5 seconds.
 
 ### Pocket side (`gbc-test/host/`)
 
 - Multiboot exactly as in the BIOS dumper (`LinkCableMultiboot::Async`). The
   host patches the chosen bits into the payload (marker `PGBCVARIANT:`)
   before sending.
-- Then **Normal mode, 8 bit, internal clock 256 KiHz**, Pocket = master. It
-  waits up to 30 s for 3 good frames.
+- Then **Normal mode, 8 bit, Pocket = slave** (external clock from the GBA
+  SP). It waits up to 2 minutes for 3 good frames.
 - Results go into SRAM, one 3 KiB slot per combination, so all 8 results
   collect in one `.sav` file over several runs.
 
@@ -128,6 +128,11 @@ Non-zero bytes in `0x0000-0x08FF` for any setting would be new information.
   ends are swapped after the multiboot (grey plug into the Pocket, purple plug
   into the GBA SP), and the GBA SP waits for **A** before it switches.
   Menu **B** ("listen only") shows what the Pocket reads with no multiboot.
+- **Clock direction (third hardware run, v0.1.3).** With the Pocket as master
+  the GB program beeped once and then waited forever for the first byte:
+  the Pocket's clock never reached the GBA SP. This also proved that the
+  program runs in GBC mode (bits `100`). Since v0.1.4 the GB program sends the
+  clock and the Pocket listens as slave.
 
 ## Tested so far
 

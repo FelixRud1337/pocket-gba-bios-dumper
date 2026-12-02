@@ -6,9 +6,9 @@
 // 2. The host sends the payload by multiboot (same as the BIOS dumper). The
 //    payload switches the GBA SP into GBC mode with that setting.
 // 3. A small Game Boy program then sends GB memory 0x0000-0x08FF (where the
-//    GBC boot ROM would be) over the link cable. The host clocks the cable in
-//    Normal mode (8 bit, 256 KiHz), checks the frames (gbc-test/common/frame.h)
-//    and stores the result for this combination in SRAM. SRAM keeps all 8
+//    GBC boot ROM would be) over the link cable. The host listens in Normal
+//    mode (8 bit) as slave; the GB program sends the clock. The host checks
+//    the frames (gbc-test/common/frame.h) and stores the result for this combination in SRAM. SRAM keeps all 8
 //    results, the Pocket writes it to a .sav file when the core is quit.
 //
 // See docs/GBC-BOOT-TEST.md.
@@ -21,7 +21,7 @@
 #include "payload_bin.h"   // generated from data/payload.bin (bin2o)
 #include "frame.h"
 
-#define TEST_VERSION "0.1.3"
+#define TEST_VERSION "0.1.4"
 
 extern "C" {
 __attribute__((used, aligned(4))) const char saveTypeTag[] = "SRAM_V113";
@@ -91,12 +91,6 @@ static u32 timeMs() {
     hi2 = REG_TM3D;
   } while (hi1 != hi2);
   return (u32)((((u64)hi1 << 16) | lo) * 1000 / 16384);
-}
-
-static void waitTicks(u16 ticks) {
-  u16 start = REG_TM0D;
-  while ((u16)(REG_TM0D - start) < ticks) {
-  }
 }
 
 // ===========================================================================
@@ -343,29 +337,42 @@ static bool sendPayload(u32 variant) {
 }
 
 // ===========================================================================
-// Step 2: receive frames, Normal mode 8 bit, Pocket = master (internal clock)
+// Step 2: receive frames, Normal mode 8 bit, Pocket = SLAVE (external clock)
+//
+// The GB program is the clock master (8192 Hz, ~1 ms pause between bytes).
+// v0.1.3 used the Pocket as master, but its clock never reached the GBA SP.
 // ===========================================================================
 
 #define R_SIOCNT   (*(vu16*)0x04000128)
 #define R_SIODATA8 (*(vu16*)0x0400012A)
 #define R_RCNT     (*(vu16*)0x04000134)
-constexpr u16 SIO_NORMAL8_INTCLK_256K = 0x0001;
+constexpr u16 SIO_NORMAL8_EXTCLK = 0x0000;
 constexpr u16 SIO_START = 0x0080;
-constexpr u16 BYTE_GAP_TICKS = 80;   // ~305 us, the GB program needs ~100 us
 
 static void normalModeOn() {
   REG_IE &= ~IRQ_SERIAL;
   R_RCNT = 0;
   R_SIOCNT = 0;
-  R_SIOCNT = SIO_NORMAL8_INTCLK_256K;
+  R_SIOCNT = SIO_NORMAL8_EXTCLK;
 }
 
-static u8 normalXfer(u8 out) {
-  R_SIODATA8 = out;
-  R_SIOCNT = SIO_NORMAL8_INTCLK_256K | SIO_START;
-  for (u32 guard = 0; (R_SIOCNT & SIO_START) && guard < 100000; guard++) {
+// Arms the port as slave and waits up to ~20 ms for the partner's 8 clocks.
+// Returns false if no byte arrived (the port stays armed; call again).
+static bool armed = false;
+static bool slaveReceive(u8* in) {
+  if (!armed) {
+    R_SIODATA8 = 0xFF;
+    R_SIOCNT = SIO_NORMAL8_EXTCLK | SIO_START;
+    armed = true;
   }
-  return (u8)(R_SIODATA8 & 0xFF);
+  u16 start = REG_TM0D;
+  while (R_SIOCNT & SIO_START) {
+    if ((u16)(REG_TM0D - start) > 5000)   // ~19 ms
+      return false;
+  }
+  armed = false;
+  *in = (u8)(R_SIODATA8 & 0xFF);
+  return true;
 }
 
 struct RunResult {
@@ -378,13 +385,33 @@ static void receiveFrames(RunResult& r) {
   memset(&r, 0, sizeof(r));
   gbct_reset(&parser);
   normalModeOn();
-  logLine("receive: Normal mode 8 bit, 256 KiHz, Pocket is master");
+  armed = false;
+  logLine("receive: Normal mode 8 bit, Pocket is slave (GBA SP sends the clock)");
 
   u32 start = timeMs();
-  u32 lastShow = 0;
+  u32 lastShowMs = 0;
   while (r.good < FRAMES_WANTED && timeMs() - start < RECEIVE_TIMEOUT_MS) {
-    u8 b = normalXfer(0x00);
-    waitTicks(BYTE_GAP_TICKS);
+    u8 b;
+    bool got = slaveReceive(&b);
+    u32 now = timeMs();
+    // Screen only while nothing arrives: drawing text takes long enough to
+    // miss the start of the next byte.
+    if (!got && now - lastShowMs >= 250) {
+      lastShowMs = now;
+      tte_set_pos(0, 8 * 17);
+      print("Bytes: ");
+      printNum(r.bytes);
+      print("  good: ");
+      printNum(r.good);
+      print("  bad: ");
+      printNum(r.bad);
+      print("  ");
+      key_poll();
+      if (key_hit(KEY_SELECT))
+        break;
+    }
+    if (!got)
+      continue;
     r.last[r.bytes & 15] = b;
     r.bytes++;
     if (b == 0xFF)
@@ -416,20 +443,6 @@ static void receiveFrames(RunResult& r) {
         logS(" bytes");
         logEnd();
       }
-    }
-    if (r.bytes - lastShow >= 512) {
-      lastShow = r.bytes;
-      tte_set_pos(0, 8 * 17);
-      print("Bytes: ");
-      printNum(r.bytes);
-      print("  good: ");
-      printNum(r.good);
-      print("  bad: ");
-      printNum(r.bad);
-      print("  ");
-      key_poll();
-      if (key_hit(KEY_SELECT))
-        break;
     }
   }
   R_SIOCNT = 0;
@@ -595,9 +608,10 @@ static void runTest(u32 variant) {
 
 static void listenTest() {
   cls();
-  print("Listen only (no multiboot)\n\nNormal mode 8 bit, 256 KiHz\n10 seconds...\n");
+  print("Listen only (no multiboot)\n\nNormal mode 8 bit, Pocket is\nslave (external clock)\n10 seconds...\n");
   logLine("=== listen only ===");
   normalModeOn();
+  armed = false;
   u32 zero = 0, ff = 0, other = 0, siHigh = 0, siLow = 0, bytes = 0;
   u8 last[8] = {0};
   u32 start = timeMs();
@@ -606,8 +620,9 @@ static void listenTest() {
       siHigh++;
     else
       siLow++;
-    u8 b = normalXfer(0x00);
-    waitTicks(BYTE_GAP_TICKS);
+    u8 b;
+    if (!slaveReceive(&b))
+      continue;
     last[bytes & 7] = b;
     bytes++;
     if (b == 0x00)
