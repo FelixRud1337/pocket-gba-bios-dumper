@@ -9,7 +9,7 @@ This guide shows, step by step, how to use an **Analogue Pocket** and a
 
 You don't need a PC link adapter, a flash cart or a GameCube.
 
-🇩🇪 [Deutsche Anleitung](ANLEITUNG.md) · [README](../README.md)
+[README](../README.md)
 
 ![A GBA SP and an Analogue Pocket after the first BIOS dump, both showing CRC32 81977335](images/bios-dump-gba-sp-and-pocket.jpg)
 
@@ -105,7 +105,7 @@ Tested on a real GBA SP:
 |---|---|---|
 | Rayman Raving Rabbids | EEPROM 512 B | CRC OK |
 | NES Classic: The Legend of Zelda | EEPROM 8 KB | CRC OK, identical to CartTools |
-| Pokémon Emerald (German) | Flash 128 KB | CRC OK, about 1 minute |
+| Pokémon Emerald | Flash 128 KB | CRC OK, about 1 minute |
 
 SRAM and Flash 64 KB are only tested in the emulator so far.
 

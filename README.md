@@ -5,8 +5,7 @@ and a **GBA link cable**. No flash cart, no PC link adapter.
 It can also back up the **save of a game cartridge** (SRAM, Flash 64/128 KiB, EEPROM).
 
 **Download:** see [Releases](../../releases). ·
-**Step-by-step guide with photos:** [docs/GUIDE.md](docs/GUIDE.md) ·
-🇩🇪 [Deutsche Anleitung](docs/ANLEITUNG.md)
+**Step-by-step guide with photos:** [docs/GUIDE.md](docs/GUIDE.md)
 
 ![A GBA SP and an Analogue Pocket connected by a link cable, both showing BIOS CRC32 81977335](docs/images/bios-dump-gba-sp-and-pocket.jpg)
 
@@ -62,14 +61,14 @@ Tested in the mGBA link test with all save types, and on a real **GBA SP**
 |---|---|---|
 | Rayman Raving Rabbids (BQ3P) | EEPROM 512 B | CRC `326E684E` on GBA and Pocket, 0 retries |
 | NES Classic: The Legend of Zelda (FZLE) | EEPROM 8 KiB | CRC `64EBBCB6`, 0 retries, 4.2 s, **byte-identical** to the save dumped by CartTools in the Pocket's cartridge slot |
-| Pokémon Emerald, German (BPED) | **Flash 128 KiB** | CRC `AFB8B2FF` on GBA, Pocket and in the `.sav` on the SD card; 30 of 32 sectors carry the game's save signature; transfer took about 1 minute |
+| Pokémon Emerald | **Flash 128 KiB** | CRC `AFB8B2FF` on GBA, Pocket and in the `.sav` on the SD card; 30 of 32 sectors carry the game's save signature; transfer took about 1 minute |
 
 <p>
 <img src="docs/images/save-dump-gba-sp-payload.jpg" width="48%" alt="GBA SP screen: Save Dumper v0.4.1, Pokemon Emerald, Flash 128 KB, CRC32 AFB8B2FF, both reads identical">
 <img src="docs/images/save-dump-pocket-crc-ok.jpg" width="48%" alt="Pocket screen: CRC32 GBA and Pocket both AFB8B2FF, CRC OK, Saved">
 </p>
 
-*Pokémon Emerald (German), Flash 128 KiB: the GBA SP reads the save twice
+*Pokémon Emerald, Flash 128 KiB: the GBA SP reads the save twice
 (left), the Pocket receives it and checks the CRC32 (right).*
 
 SRAM and Flash 64 KiB are only emulator tested so far.
@@ -107,7 +106,7 @@ Details: [docs/PROTOCOL.md](docs/PROTOCOL.md)
 ## Usage
 
 A longer guide with photos and a troubleshooting table is in
-[docs/GUIDE.md](docs/GUIDE.md) (German: [docs/ANLEITUNG.md](docs/ANLEITUNG.md)).
+[docs/GUIDE.md](docs/GUIDE.md).
 
 1. Copy `pocket-gba-bios-dumper.gba` to `Assets/gba/common/` on the Pocket's SD card.
 2. Connect the cable, with no cartridge in the GBA.
