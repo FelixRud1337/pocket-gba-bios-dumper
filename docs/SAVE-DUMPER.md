@@ -277,8 +277,15 @@ a wrong echo is sent again from its start. One byte per transfer, so sending
   (`run-save-test.sh`).
 - Writing, in mGBA (`run-write-test.sh`): SRAM, Flash 64 KiB, Flash 128 KiB,
   EEPROM 8 KiB, the reproduction cartridge, cancel, size mismatch and undo.
-  All pass. **Not yet tested on real hardware.** EEPROM 512 B writing cannot
+  All pass. EEPROM 512 B writing cannot
   be tested in mGBA (it does not tell 512 B from 8 KiB).
+- Writing on real hardware (GBA SP, AGB-005, 2026-12-02): Rayman Raving
+  Rabbids, EEPROM 512 B. Backup `326E684E` written over the newer save
+  `2F042FB8`: 0 retries, write + check 460 ms, result `F1` (OK), the game
+  showed the old save again, and the `.sav` held `2F042FB8` with write state
+  `F1`. `prepare-write.ps1` made a byte-identical file to the test harness
+  (after a fix: the size list for emulator clock data failed in Windows
+  PowerShell). Flash, SRAM and EEPROM 8 KiB writing: not yet on hardware.
 - Real hardware (GBA SP, AGB-005): EEPROM 512 B (Rayman Raving Rabbids) and
   EEPROM 8 KiB (NES Classic Zelda, byte-identical to the CartTools dump),
   both 0 retries. Flash 128 KiB (Pokémon Emerald): CRC `AFB8B2FF`
