@@ -5,7 +5,8 @@ and a **GBA link cable**. No flash cart, no PC link adapter.
 It can also back up the **save of a game cartridge** (SRAM, Flash 64/128 KiB, EEPROM).
 
 **Download:** see [Releases](../../releases). ·
-🇩🇪 **Deutsche Schritt-für-Schritt-Anleitung:** [docs/ANLEITUNG.md](docs/ANLEITUNG.md)
+**Step-by-step guide with photos:** [docs/GUIDE.md](docs/GUIDE.md) ·
+🇩🇪 [Deutsche Anleitung](docs/ANLEITUNG.md)
 
 ![A GBA SP and an Analogue Pocket connected by a link cable, both showing BIOS CRC32 81977335](docs/images/bios-dump-gba-sp-and-pocket.jpg)
 
@@ -105,8 +106,8 @@ Details: [docs/PROTOCOL.md](docs/PROTOCOL.md)
 
 ## Usage
 
-There is a German guide with photos and a troubleshooting table in
-[docs/ANLEITUNG.md](docs/ANLEITUNG.md).
+A longer guide with photos and a troubleshooting table is in
+[docs/GUIDE.md](docs/GUIDE.md) (German: [docs/ANLEITUNG.md](docs/ANLEITUNG.md)).
 
 1. Copy `pocket-gba-bios-dumper.gba` to `Assets/gba/common/` on the Pocket's SD card.
 2. Connect the cable, with no cartridge in the GBA.

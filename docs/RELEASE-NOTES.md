@@ -2,7 +2,8 @@ Dump the BIOS of **your own** Game Boy Advance and back up **cartridge saves**,
 using only an **Analogue Pocket** and a **GBA link cable**. No flash cart, no
 PC adapter, no GameCube.
 
-🇩🇪 Deutsche Anleitung mit Fotos: `docs/ANLEITUNG.md` im Zip.
+Step-by-step guide with photos: `docs/GUIDE.md` in the zip.
+🇩🇪 Deutsche Anleitung: `docs/ANLEITUNG.md`.
 
 ## What's in the zip
 
@@ -15,7 +16,7 @@ PC adapter, no GameCube.
 | `tools/read-log.ps1` | Shows the BIOS dumper's diagnostic log |
 
 Copy both `.gba` files to `Assets/gba/common/` on the SD card and start them
-with the openFPGA **Spiritualized GBA** core. Step by step: `README.md`
+with the openFPGA **Spiritualized GBA** core. Step by step: `docs/GUIDE.md`
 (English) or `docs/ANLEITUNG.md` (German).
 
 ## Tested on real hardware (GBA SP, original AGB-005 cable, Pocket firmware 2.7)

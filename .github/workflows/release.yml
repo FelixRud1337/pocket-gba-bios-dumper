@@ -51,7 +51,7 @@ jobs:
           cp roms/host/pocket-gba-bios-dumper.gba roms/save-host/pocket-gba-save-dumper.gba "$D/"
           cp tools/verify-dump.ps1 tools/read-log.ps1 tools/extract-save.ps1 "$D/tools/"
           cp README.md LICENSE NOTICE.md "$D/"
-          cp docs/ANLEITUNG.md docs/SAVE-DUMPER.md docs/PROTOCOL.md "$D/docs/"
+          cp docs/GUIDE.md docs/ANLEITUNG.md docs/SAVE-DUMPER.md docs/PROTOCOL.md "$D/docs/"
           cp docs/images/*.jpg "$D/docs/images/"
           cp third_party/gba-link-connection/LICENSE "$D/licenses/gba-link-connection.txt"
           cp third_party/licenses/*.txt "$D/licenses/"

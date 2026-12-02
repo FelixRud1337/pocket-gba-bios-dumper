@@ -1,0 +1,129 @@
+# Step-by-step guide
+
+This guide shows, step by step, how to use an **Analogue Pocket** and a
+**GBA link cable** to
+
+1. back up the **BIOS** of your own Game Boy Advance, and
+2. back up the **save** of a GBA cartridge (including 128 KB Flash saves like
+   Pokémon Emerald).
+
+You don't need a PC link adapter, a flash cart or a GameCube.
+
+🇩🇪 [Deutsche Anleitung](ANLEITUNG.md) · [README](../README.md)
+
+![A GBA SP and an Analogue Pocket after the first BIOS dump, both showing CRC32 81977335](images/bios-dump-gba-sp-and-pocket.jpg)
+
+*First test on 1 December 2026: GBA SP on the left, Pocket on the right. Both
+show the same checksum (CRC32 `81977335`), so the BIOS arrived without errors.*
+
+---
+
+## What you need
+
+| What | Note |
+|---|---|
+| Analogue Pocket | with the openFPGA **Spiritualized GBA** core |
+| A GBA, GBA SP or Game Boy Micro | The DS and DS Lite do **not** work (no link port) |
+| A **GBA link cable** (AGB-005 or compatible) | A Game Boy Color cable does not work |
+| A Windows PC | to extract the result with PowerShell |
+| The files from the download | `pocket-gba-bios-dumper.gba`, `pocket-gba-save-dumper.gba` and the `tools` folder |
+
+**Plug the cable in the right way round:**
+
+- small **purple** plug → **Pocket**
+- large **grey** plug → **GBA**
+
+## Setup (once)
+
+1. Put the Pocket's SD card into the PC.
+2. Copy both `.gba` files to `Assets/gba/common/` on the SD card.
+3. The GBA core needs a file `Assets/gba/common/gba_bios.bin`. If you don't
+   have a real BIOS yet, use the free
+   [Cult-of-GBA BIOS](https://github.com/Cult-of-GBA/BIOS) (`bios.bin`) for now
+   and rename it to `gba_bios.bin`.
+4. Put the SD card back into the Pocket.
+
+---
+
+## Part 1: Back up the BIOS
+
+1. **No cartridge** in the GBA. Connect the cable (purple → Pocket, grey → GBA).
+2. On the Pocket, start **openFPGA → Game Boy Advance → pocket-gba-bios-dumper**.
+3. Press **A** on the Pocket (not L).
+4. Switch the GBA **on**. It loads the small program from the Pocket and shows
+   "Pocket GBA BIOS Dumper (payload)" and a CRC32.
+5. Wait (about 20 seconds) until the Pocket shows **CRC OK** and
+   **Saved to SRAM** (like in the photo above).
+6. **Important:** quit the core (**Analogue button → Quit**). Only then does
+   the Pocket write the file to the SD card.
+7. Put the SD card into the PC. Open PowerShell in the unzipped download folder
+   and type (replace `F:` with your SD card's drive letter):
+
+   ```powershell
+   .\tools\verify-dump.ps1 -SavPath "F:\Saves\gba\common\pocket-gba-bios-dumper.sav"
+   ```
+
+8. If the script says **"OK - matches the known GBA BIOS"**, the download
+   folder now contains `gba_bios.bin`. Use it to replace
+   `Assets/gba/common/gba_bios.bin` on the SD card. Done.
+
+---
+
+## Part 2: Back up a cartridge save
+
+The save dumper **only reads**. It never writes anything to the cartridge, so
+your save stays untouched.
+
+1. Switch the GBA **off** and insert the game. Connect the cable.
+2. On the Pocket, start **pocket-gba-save-dumper** and press **A**.
+3. On the GBA, **hold START + SELECT** while switching it on. This way the GBA
+   doesn't start the game but waits for the Pocket.
+4. The GBA shows the game and the save type, and reads the save twice
+   ("Both reads identical"):
+
+   ![GBA SP with Save Dumper v0.4.1: Pokémon Emerald, Flash 128 KB, CRC32 AFB8B2FF](images/save-dump-gba-sp-payload.jpg)
+
+5. Wait until the Pocket shows **CRC OK** and **Saved**. For 128 KB this takes
+   about a minute, for small saves only seconds.
+
+   ![Pocket after the save dump: CRC32 GBA and Pocket both AFB8B2FF, CRC OK, Saved](images/save-dump-pocket-crc-ok.jpg)
+
+   **For 128 KB saves, write down the CRC32**, you need it in a moment.
+
+6. Quit the core (**Analogue button → Quit**).
+7. On the PC, in PowerShell:
+
+   ```powershell
+   .\tools\extract-save.ps1 -SavPath "F:\Saves\gba\common\pocket-gba-save-dumper.sav" -OutPath ".\My Game.sav"
+   ```
+
+   The script shows the CRC32. It must match the one on the Pocket.
+
+Tested on a real GBA SP:
+
+| Game | Save | Result |
+|---|---|---|
+| Rayman Raving Rabbids | EEPROM 512 B | CRC OK |
+| NES Classic: The Legend of Zelda | EEPROM 8 KB | CRC OK, identical to CartTools |
+| Pokémon Emerald (German) | Flash 128 KB | CRC OK, about 1 minute |
+
+SRAM and Flash 64 KB are only tested in the emulator so far.
+
+---
+
+## Troubleshooting
+
+| Problem | Fix |
+|---|---|
+| The GBA only shows the Nintendo logo or starts the game | Hold START + SELECT a bit longer while switching on. For the BIOS dump, don't insert a cartridge. |
+| "No cartridge found." | Switch the GBA off, take the cartridge out, push it back in firmly, try again. |
+| The Pocket waits and nothing happens | Check the cable: purple plug in the Pocket, grey plug in the GBA. A GBC cable doesn't work. |
+| The start screen shows **SRAM: MISSING** | The core gave the program no save memory. Check the core version. |
+| PowerShell says "running scripts is disabled" | Start it like this instead: `powershell -ExecutionPolicy Bypass -File .\tools\verify-dump.ps1 -SavPath "..."` |
+| Anything else | Quit the core and run `.\tools\read-log.ps1` (BIOS) or `.\tools\extract-save.ps1 -ShowLog` (save). The log shows where it stopped. |
+
+## Legal
+
+Only back up hardware and games that **you own**. Don't share `gba_bios.bin`
+or the BIOS dumper's `.sav` (it contains the BIOS). This project contains no
+Nintendo code.

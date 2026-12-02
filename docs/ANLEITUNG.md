@@ -9,7 +9,7 @@ und einem **GBA-Linkkabel**
 
 Du brauchst dafür keinen PC-Adapter, kein Flash-Modul und keinen GameCube.
 
-[English README](../README.md)
+[English guide](GUIDE.md) · [README](../README.md)
 
 ![GBA SP und Analogue Pocket nach dem ersten BIOS-Dump: beide zeigen CRC32 81977335](images/bios-dump-gba-sp-and-pocket.jpg)
 
