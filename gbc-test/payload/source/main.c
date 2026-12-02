@@ -75,6 +75,13 @@ int main(void) {
   for (int i = 0; i < 30; i++)
     VBlankIntrWait();
 
+  // Sound: master on, GB channels (PSG) at 100 %, sampling setting as the
+  // BIOS uses for GBC mode (SOUNDBIAS high byte 0xC2 with bias 0x200). The GB
+  // program beeps as a sign of life.
+  REG_SNDSTAT = SSTAT_ENABLE;
+  REG_SNDDSCNT = SDS_DMG100;
+  REG_SNDBIAS = 0xC200;
+
   // From here on: no interrupts, no library calls (IWRAM gets overwritten).
   REG_IME = 0;
   REG_IE = 0;

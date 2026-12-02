@@ -14,7 +14,7 @@ What the program does (it runs on the GBA SP after the switch to GBC mode,
 see docs/GBC-BOOT-TEST.md):
  1. save the CPU registers it found (they show whether the boot ROM ran),
  2. switch the LCD off, so the CPU can always read VRAM (the program itself
-    lives in VRAM),
+    lives in VRAM), and switch sound on (a beep per frame = sign of life),
  3. send a frame over the serial port, forever:
       "GBCT", variant, registers (10), 0x0000-0x08FF, 0xFF00-0xFF7F, sum16.
     The Game Boy is the serial SLAVE (external clock); the Pocket clocks
@@ -104,8 +104,16 @@ def program():
     a.db(0xAF)                                  # xor a
     a.db(0xE0, 0x40)                            # ldh [LCDC],a
     a.label("lcd_off")
+    # sound on: a short beep at the start of every frame shows on real
+    # hardware that the program runs (one beep = it runs but no serial clock
+    # arrives; a beep about every second = frames are being sent)
+    a.db(0x3E, 0x80, 0xE0, 0x26)                # NR52 = $80  sound on
+    a.db(0x3E, 0x77, 0xE0, 0x24)                # NR50 = $77  full volume
+    a.db(0x3E, 0x11, 0xE0, 0x25)                # NR51 = $11  channel 1 left+right
+    a.db(0x3E, 0x80, 0xE0, 0x11)                # NR11 = $80  duty 50 %
     # 3. send frames forever
     a.label("frame")
+    a.abs16(0xCD, "beep")                       # call beep
     for ch in FRAME_MAGIC:
         a.db(0x3E, ch)                          # ld a,ch
         a.abs16(0xCD, "send")                   # call send
@@ -154,6 +162,13 @@ def program():
     a.db(0xF0, 0x02)                            # ldh a,[SC]
     a.db(0x87)                                  # add a,a -> carry = bit 7
     a.jr(0x38, "wait_serial")                   # jr c,wait_serial
+    a.db(0xC9)                                  # ret
+
+    # beep: channel 1, 512 Hz, fades out in about half a second
+    a.label("beep")
+    a.db(0x3E, 0xF3, 0xE0, 0x12)                # NR12 = $F3  volume 15, fade
+    a.db(0xAF, 0xE0, 0x13)                      # NR13 = $00
+    a.db(0x3E, 0x87, 0xE0, 0x14)                # NR14 = $87  trigger, freq $700
     a.db(0xC9)                                  # ret
 
     a.label("variant")

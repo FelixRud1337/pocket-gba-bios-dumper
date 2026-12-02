@@ -21,7 +21,7 @@
 #include "payload_bin.h"   // generated from data/payload.bin (bin2o)
 #include "frame.h"
 
-#define TEST_VERSION "0.1.2"
+#define TEST_VERSION "0.1.3"
 
 extern "C" {
 __attribute__((used, aligned(4))) const char saveTypeTag[] = "SRAM_V113";
