@@ -123,4 +123,11 @@ each successful run.
 - mGBA headless link test, all save types and a cartridge without save
   memory: [test/mgba-link/README.md](../test/mgba-link/README.md)
   (`run-save-test.sh`).
-- Real hardware: not yet.
+- Real hardware (GBA SP, AGB-005): EEPROM 512 B (Rayman Raving Rabbids) and
+  EEPROM 8 KiB (NES Classic Zelda, byte-identical to the CartTools dump),
+  both 0 retries. Flash and SRAM: not yet.
+- If the payload shows "No cartridge found", it now also shows what it reads
+  at `0xA0` (title, code) and the header checksum, to tell a loose cartridge
+  (open bus: counting numbers) from a detection problem. In the first real
+  run the cartridge was not detected once; the next run with the same
+  cartridge worked.

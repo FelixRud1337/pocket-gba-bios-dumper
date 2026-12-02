@@ -27,7 +27,7 @@ and a **GBA link cable**. No flash cart, no PC link adapter.
 > **Test mode:** press **L** instead of A on the start screen to skip multiboot.
 > Use this in an emulator: load `payload_mb.gba` directly as player 2.
 
-## New: save dumper (v0.4.0, emulator tested only)
+## New: save dumper (v0.4.1, tested on real hardware with EEPROM)
 
 A second ROM, `pocket-gba-save-dumper.gba`, backs up the **save of a game
 cartridge** inserted in the real GBA, over the same cable. It supports SRAM,
@@ -44,8 +44,15 @@ cartridge tools cannot back up) and EEPROM. It never writes to the cartridge.
    .\tools\extract-save.ps1 -SavPath "<SD>\Saves\gba\common\pocket-gba-save-dumper.sav" -OutPath ".\My Game.sav"
    ```
 
-Tested in the mGBA link test with all save types; **not yet on real
-hardware**. Try it first with a cartridge whose save you don't need.
+Tested in the mGBA link test with all save types, and on a real **GBA SP**
+(2026-12-01/02, AGB-005 cable, START + SELECT boot with the cartridge inserted):
+
+| Cartridge | Save | Result |
+|---|---|---|
+| Rayman Raving Rabbids (BQ3P) | EEPROM 512 B | CRC `326E684E` on GBA and Pocket, 0 retries |
+| NES Classic: The Legend of Zelda (FZLE) | EEPROM 8 KiB | CRC `64EBBCB6`, 0 retries, 4.2 s, **byte-identical** to the save dumped by CartTools in the Pocket's cartridge slot |
+
+SRAM and Flash (64 / 128 KiB) are only emulator tested so far.
 Details: [docs/SAVE-DUMPER.md](docs/SAVE-DUMPER.md)
 
 ## Why
