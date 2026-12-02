@@ -13,7 +13,7 @@
 #include "LinkCableMultiboot.hpp"
 #include "payload_bin.h"   // generated from data/payload.bin (bin2o)
 
-#define DUMPER_VERSION "0.4.1"
+#define DUMPER_VERSION "0.5.0"
 
 // --- Save type tag: makes the core give this ROM 128 KiB of Flash ----------
 extern "C" {
@@ -45,6 +45,7 @@ enum SaveType : u8 {
   SAVE_FLASH_128K = 3,
   SAVE_EEPROM_512 = 4,
   SAVE_EEPROM_8K = 5,
+  SAVE_SRAM_64K = 6,   // "Flash" game on a reproduction cartridge with SRAM
 };
 
 // Result codes stored in the meta block
@@ -71,6 +72,21 @@ constexpr u32 LOG_MAX = 0x3000;
 static char logBuf[LOG_MAX] EWRAM_BSS;
 static u32 logPos = 0;
 static bool logFull = false;
+
+// Write mode: while true, our Flash still holds the save that is to be
+// written, so an error must NOT store the log there (that would erase it).
+static bool keepFlash = false;
+// Where the write screens are, for the mGBA link test (test/mgba-link):
+// 1 = confirmation screen, 2 = write result, 3 = stopped before writing,
+// 4 = "save to write" screen (waits for A).
+extern "C" {
+__attribute__((used)) volatile u8 uiStage = 0;
+}
+
+// Extra meta block fields (write mode)
+static u8 metaWriteState = 0;   // 0 = no write; else the payload's WS_ code
+static u8 metaChip = 0;         // chip class from the info block
+static u32 metaWrittenCrc = 0;  // CRC32 of the save written to the cartridge
 
 // ===========================================================================
 // Time (timer 2 + 3 cascaded, 16384 ticks per second)
@@ -184,13 +200,26 @@ static void printHex32(u32 v) {
   tte_write(out);
 }
 
+// CRC32 with a table (the bitwise version needs over a second for 64 KiB).
+static u32 crcTable[256];
+
+static void crcInit() {
+  for (u32 n = 0; n < 256; n++) {
+    u32 c = n;
+    for (int k = 0; k < 8; k++)
+      c = (c >> 1) ^ (0xEDB88320 & (0 - (c & 1)));
+    crcTable[n] = c;
+  }
+}
+
+static inline u32 crcByte(u32 crc, u8 b) {
+  return crcTable[(crc ^ b) & 0xFF] ^ (crc >> 8);
+}
+
 static u32 crc32(const u8* data, u32 len) {
   u32 crc = 0xFFFFFFFF;
-  for (u32 i = 0; i < len; i++) {
-    crc ^= data[i];
-    for (int k = 0; k < 8; k++)
-      crc = (crc >> 1) ^ (0xEDB88320 & (0 - (crc & 1)));
-  }
+  for (u32 i = 0; i < len; i++)
+    crc = crcByte(crc, data[i]);
   return ~crc;
 }
 
@@ -214,6 +243,7 @@ static const char* typeName(u8 type) {
     case SAVE_FLASH_128K: return "Flash 128 KB";
     case SAVE_EEPROM_512: return "EEPROM 512 B";
     case SAVE_EEPROM_8K: return "EEPROM 8 KB";
+    case SAVE_SRAM_64K: return "SRAM 64 KB";
   }
   return "none found";
 }
@@ -366,6 +396,46 @@ static bool flashEraseAll() {
   return false;
 }
 
+// Meta block + log in the second 64 KiB (only when the save is 64 KiB or
+// smaller). With `erase`, the sectors are erased first (used to update the
+// meta block after a write, when the save itself must stay).
+static bool writeMetaLog(Status status, u8 type, u32 saveSize, u32 crcPocket,
+                         u32 crcGba, bool erase) {
+  if (erase) {
+    u32 end = LOG_OFFSET + logPos + 1;
+    flashBank(1);
+    for (u32 s = META_OFFSET; s < end; s += 0x1000) {
+      if (!flashEraseSector(s & 0xFFFF)) {
+        logLine("flash: sector erase failed (meta)");
+        return false;
+      }
+    }
+  }
+  static u8 meta[0x100] __attribute__((aligned(4)));
+  memset(meta, 0, sizeof(meta));
+  meta[0] = 'P';
+  meta[1] = 'G';
+  meta[2] = 'S';
+  meta[3] = 'D';
+  meta[4] = status;
+  meta[5] = type;
+  meta[6] = metaWriteState;
+  meta[7] = metaChip;
+  for (int i = 0; i < 4; i++) {
+    meta[8 + i] = (u8)(saveSize >> (8 * i));
+    meta[12 + i] = (u8)(crcPocket >> (8 * i));
+    meta[16 + i] = (u8)(crcGba >> (8 * i));
+    meta[20 + i] = (u8)(metaWrittenCrc >> (8 * i));
+  }
+  memcpy(&meta[0x40], received, INFO_SIZE);
+  bool ok = flashWrite(META_OFFSET, meta, sizeof(meta));
+  // Log last, so it also contains the lines above.
+  u32 len = logPos + 1;
+  ok = flashWrite(LOG_OFFSET, (const u8*)logBuf, len) && ok;
+  flashBank(0);
+  return ok;
+}
+
 // Writes the result. With a save of 128 KiB the whole file is the save
 // (no room for the log). Otherwise the second half holds meta data + log.
 static bool storeResult(Status status, u8 type, u32 saveSize, u32 crcPocket,
@@ -387,26 +457,8 @@ static bool storeResult(Status status, u8 type, u32 saveSize, u32 crcPocket,
   if (ok && status == ST_OK)
     logLine("flash: save written and verified");
 
-  if (!fullSave) {
-    static u8 meta[0x100] __attribute__((aligned(4)));
-    memset(meta, 0, sizeof(meta));
-    meta[0] = 'P';
-    meta[1] = 'G';
-    meta[2] = 'S';
-    meta[3] = 'D';
-    meta[4] = status;
-    meta[5] = type;
-    for (int i = 0; i < 4; i++) {
-      meta[8 + i] = (u8)(saveSize >> (8 * i));
-      meta[12 + i] = (u8)(crcPocket >> (8 * i));
-      meta[16 + i] = (u8)(crcGba >> (8 * i));
-    }
-    memcpy(&meta[0x40], received, INFO_SIZE);
-    ok = flashWrite(META_OFFSET, meta, sizeof(meta)) && ok;
-    // Log last, so it also contains the lines above.
-    u32 len = logPos + 1;
-    ok = flashWrite(LOG_OFFSET, (const u8*)logBuf, len) && ok;
-  }
+  if (!fullSave)
+    ok = writeMetaLog(status, type, saveSize, crcPocket, crcGba, false) && ok;
   flashBank(0);
   return ok;
 }
@@ -418,9 +470,17 @@ static void fail(const char* msg, Status status = ST_FAILED) {
   logEnd();
   print("\n\nERROR: ");
   print(msg);
-  bool stored = storeResult(status, 0, 0, 0, 0);
-  print(stored ? "\nLog saved." : "\nLog NOT saved!");
-  print("\n\nQuit the core to keep the\nlog, or START to try again.");
+  uiStage = 3;
+  if (keepFlash) {
+    // Write mode, before anything was written: the .sav still holds the
+    // save the user wants to write. Do not replace it with the log.
+    print("\nNothing was written. The\n.sav file is unchanged.");
+    print("\n\nSTART: back to the menu");
+  } else {
+    bool stored = storeResult(status, 0, 0, 0, 0);
+    print(stored ? "\nLog saved." : "\nLog NOT saved!");
+    print("\n\nQuit the core to keep the\nlog, or START to try again.");
+  }
   waitForKey(KEY_START);
 }
 
@@ -704,10 +764,608 @@ static bool readRange(u32 start, u32 len, bool showProgress) {
 
 // ===========================================================================
 
+// Result of reading the cartridge (info block + save in received[])
+struct Cart {
+  u8 type;
+  u32 saveSize;
+  u32 crcGba;
+  u32 crcPocket;
+  u8 chipClass;
+  u8 flashMfg, flashDev;
+  bool writable;
+  char title[13];
+  char code[5];
+};
+
+enum { CHIP_NA = 0, CHIP_FLASH = 1, CHIP_FLASH_UNKNOWN = 2, CHIP_SRAM_REPRO = 3 };
+
+static void printCart(const Cart& c) {
+  print("Game: ");
+  print(c.title);
+  print("  (");
+  print(c.code);
+  print(")\nSave: ");
+  print(typeName(c.type));
+  if (c.chipClass == CHIP_SRAM_REPRO)
+    print("\n(reproduction cartridge:\n SRAM instead of Flash)");
+  else if (c.chipClass == CHIP_FLASH_UNKNOWN)
+    print("\n(unknown Flash chip)");
+  print("\n");
+}
+
+// Multiboot, connect, read the info block and the whole save (into
+// received[INFO_SIZE...]) and check its CRC. On error it calls fail()
+// (which respects keepFlash) and returns false.
+static bool connectAndRead(bool testMode, Cart& c) {
+  cls();
+  if (!testMode) {
+    print("Sending payload...\nNow switch the GBA on while\nholding START + SELECT.\n");
+    if (!sendPayload())
+      return false;
+    print("\nPayload sent.");
+  } else {
+    print("TEST MODE - skipping multiboot\n");
+  }
+
+  if (!waitForPayload())
+    return false;
+  logLine("transfer: payload READY, reading info block");
+
+  if (!readRange(0, INFO_SIZE, false)) {
+    linkRawCable->deactivate();
+    fail("could not read the info block");
+    return false;
+  }
+  const u8* info = received;
+  if (memcmp(info, "PGSI", 4) != 0) {
+    linkRawCable->deactivate();
+    fail("info block invalid");
+    return false;
+  }
+  c.type = info[4];
+  bool readsSame = info[5] == 1;
+  c.saveSize = get32(&info[8]);
+  c.crcGba = get32(&info[12]);
+  c.flashMfg = info[56];
+  c.flashDev = info[57];
+  c.chipClass = info[58];
+  c.writable = info[59] == 1;
+  for (int i = 0; i < 12; i++) {
+    u8 ch = info[20 + i];
+    c.title[i] = (ch >= 0x20 && ch <= 0x7E) ? (char)ch : ' ';
+  }
+  c.title[12] = '\0';
+  for (int i = 0; i < 4; i++) {
+    u8 ch = info[32 + i];
+    c.code[i] = (ch >= 0x20 && ch <= 0x7E) ? (char)ch : '?';
+  }
+  c.code[4] = '\0';
+  char idString[17];
+  memcpy(idString, &info[40], 16);
+  idString[16] = '\0';
+  metaChip = c.chipClass;
+
+  logStart();
+  logS("info: game '");
+  logS(c.title);
+  logS("' code ");
+  logS(c.code);
+  logS(", ROM ");
+  logN(get32(&info[16]) >> 20);
+  logS(" MiB, ID string '");
+  logS(idString);
+  logS("', save ");
+  logS(typeName(c.type));
+  logS(", GBA CRC ");
+  logH(c.crcGba, 8);
+  logS(readsSame ? ", reads identical" : ", READS DIFFER");
+  logEnd();
+  logStart();
+  logS("info: chip class ");
+  logN(c.chipClass);
+  logS(" (1 Flash, 2 unknown Flash, 3 SRAM on a repro), Flash ID ");
+  logH(c.flashMfg, 2);
+  logS(" ");
+  logH(c.flashDev, 2);
+  logS(c.writable ? ", writable" : ", NOT writable by this tool");
+  logEnd();
+
+  cls();
+  printCart(c);
+
+  if (c.type == SAVE_NONE || c.saveSize == 0 || c.saveSize > SAVE_MAX) {
+    linkRawCable->deactivate();
+    fail("no save memory found\non this cartridge", ST_NO_SAVE);
+    return false;
+  }
+  if (!readsSame) {
+    linkRawCable->deactivate();
+    fail("the GBA read the save twice\nand got different data.\nClean the cartridge\ncontacts and try again",
+         ST_READS_DIFFER);
+    return false;
+  }
+
+  print("\nReading the save...\n");
+  u32 t0 = timeMs();
+  if (!readRange(INFO_SIZE, c.saveSize, true)) {
+    linkRawCable->deactivate();
+    fail("transfer failed");
+    return false;
+  }
+  logStart();
+  logS("transfer: complete, ");
+  logN(c.saveSize);
+  logS(" bytes in ");
+  logN(timeMs() - t0);
+  logS(" ms, retries total ");
+  logN(retriesTotal);
+  logEnd();
+
+  c.crcPocket = crc32(&received[INFO_SIZE], c.saveSize);
+  logStart();
+  logS("crc: GBA ");
+  logH(c.crcGba, 8);
+  logS(", Pocket ");
+  logH(c.crcPocket, 8);
+  logS(c.crcPocket == c.crcGba ? " -> OK" : " -> MISMATCH");
+  logEnd();
+  return true;
+}
+
+static void sendDone() {
+  exchange(CMD_DONE);
+  Link::wait(4);
+  exchange(CMD_DONE);
+  linkRawCable->deactivate();
+}
+
+// ===========================================================================
+// Read mode (backup)
+// ===========================================================================
+
+static void doRead(bool testMode) {
+  keepFlash = false;
+  Cart c;
+  if (!connectAndRead(testMode, c))
+    return;
+  sendDone();
+  bool crcOk = c.crcPocket == c.crcGba;
+
+  cls();
+  printCart(c);
+  print("\nCRC32 GBA:    ");
+  printHex32(c.crcGba);
+  print("\nCRC32 Pocket: ");
+  printHex32(c.crcPocket);
+  print(crcOk ? "\n\nCRC OK" : "\n\nCRC MISMATCH - try again");
+
+  print("\nWriting save file...");
+  bool stored = storeResult(crcOk ? ST_OK : ST_CRC_MISMATCH, c.type, c.saveSize,
+                            c.crcPocket, c.crcGba);
+  print(stored ? "\nSaved." : "\nWRITE FAILED!");
+  if (stored && crcOk && c.saveSize == FLASH_SIZE)
+    print("\n(128 KB: no log stored,\n note the CRC above)");
+  print("\n\nNow quit the core (Analogue\nbutton > Quit) so the Pocket\nwrites the .sav file.");
+  print("\n\nSTART: run again");
+  waitForKey(KEY_START);
+}
+
+// ===========================================================================
+// Write mode (see docs/SAVE-DUMPER.md, "Writing a save")
+// ===========================================================================
+
+constexpr u16 CMD_WPAGE = 0x9000;
+constexpr u16 CMD_WDATA = 0x4000;
+constexpr u16 CMD_WCRC = 0xE000;
+constexpr u16 CMD_COMMIT = 0xE5A5;
+constexpr u16 CMD_STATUS = 0xE700;
+constexpr u8 WS_IDLE = 0xF0, WS_OK = 0xF1, WS_CRC = 0xF2, WS_ERASE = 0xF3,
+             WS_PROGRAM = 0xF4, WS_VERIFY = 0xF5, WS_UNSUPPORTED = 0xF6;
+constexpr u32 COMMIT_TIMEOUT_MS = 5 * 60 * 1000;
+
+enum SourceKind { SRC_NONE, SRC_PREPARED, SRC_BACKUP, SRC_RAW };
+
+struct Source {
+  SourceKind kind;
+  u32 size;   // 0 = unknown (raw file): the cartridge's save size is used
+  u32 crc;    // from the marker block (prepared file)
+  const char* problem;
+};
+
+static u8 ownFlashByte(u32 addr) {
+  flashBank(addr >> 16);
+  return FLASH[addr & 0xFFFF];
+}
+
+static u32 ownFlashCrc(u32 size) {
+  u32 crc = 0xFFFFFFFF;
+  for (u32 bank = 0; bank * 0x10000 < size; bank++) {
+    flashBank(bank);
+    u32 end = size - bank * 0x10000;
+    if (end > 0x10000)
+      end = 0x10000;
+    for (u32 i = 0; i < end; i++)
+      crc = crcByte(crc, FLASH[i]);
+  }
+  flashBank(0);
+  return ~crc;
+}
+
+static bool validSaveSize(u32 size) {
+  return size == 0x200 || size == 0x2000 || size == 0x8000 || size == 0x10000 ||
+         size == 0x20000;
+}
+
+// What is in our own .sav (the save that is to be written)?
+//   "PGSW" at 0x10000: made by tools/prepare-write.ps1 (size + CRC32)
+//   "PGSD" status OK:  the backup of a previous run (read or write)
+//   "PGSD" other:      only an error log, nothing to write
+//   anything else:     a raw save file (e.g. 128 KiB Pokemon), or empty
+static Source inspectSource() {
+  Source src = {SRC_NONE, 0, 0, nullptr};
+  u8 meta[20];
+  flashBank(1);
+  for (int i = 0; i < 20; i++)
+    meta[i] = FLASH[i];
+  flashBank(0);
+  if (memcmp(meta, "PGSW", 4) == 0) {
+    src.kind = SRC_PREPARED;
+    src.size = get32(&meta[8]);
+    src.crc = get32(&meta[12]);
+    if (!validSaveSize(src.size) || src.size > 0x10000)
+      src.problem = "the marker block of the\n.sav file is damaged";
+    else if (ownFlashCrc(src.size) != src.crc)
+      src.problem = "the .sav file is damaged\n(CRC32 does not match)";
+  } else if (memcmp(meta, "PGSD", 4) == 0) {
+    if (meta[4] == ST_OK) {
+      src.kind = SRC_BACKUP;
+      src.size = get32(&meta[8]);
+      if (!validSaveSize(src.size))
+        src.problem = "the .sav file is damaged";
+    } else {
+      src.problem = "the .sav file only holds\nan error log, no save";
+    }
+  } else {
+    bool empty = true;
+    for (u32 a = 0; a < FLASH_SIZE && empty; a++)
+      if (ownFlashByte(a) != 0xFF)
+        empty = false;
+    flashBank(0);
+    if (empty)
+      src.problem = "the .sav file is empty.\nPut the save to write there\nfirst (see the guide)";
+    else
+      src.kind = SRC_RAW;
+  }
+  return src;
+}
+
+static u16 dataWord(u32 pos, u8 value) {
+  return (u16)(CMD_WDATA | ((pos & 0x3F) << 8) | value);
+}
+
+// Sends the save from our own Flash to the GBA, 4 KiB page by page. Every
+// transfer's reply is the echo of the previous data word, so each byte is
+// checked as it arrives; a page with a bad echo is sent again.
+static bool uploadSave(u32 size) {
+  static u8 page[PAGE_SIZE];
+  for (u32 p = 0; p * PAGE_SIZE < size; p++) {
+    u32 len = size - p * PAGE_SIZE;
+    if (len > PAGE_SIZE)
+      len = PAGE_SIZE;
+    flashBank((p * PAGE_SIZE) >> 16);
+    for (u32 i = 0; i < len; i++)
+      page[i] = FLASH[(p * PAGE_SIZE + i) & 0xFFFF];
+    flashBank(0);
+
+    bool ok = false;
+    for (u32 attempt = 0; attempt < 20 && !ok; attempt++) {
+      u16 cmd = (u16)(CMD_WPAGE | p);
+      exchange(cmd);
+      Link::wait(2);
+      if (exchange(cmd) != cmd) {
+        retriesTotal++;
+        Link::wait(4);
+        continue;
+      }
+      Link::wait(2);
+      exchange(dataWord(0, page[0]));
+      Link::wait(2);
+      ok = true;
+      for (u32 i = 0; i < len; i++) {
+        u16 next = i + 1 < len ? dataWord(i + 1, page[i + 1]) : CMD_STATUS;
+        u16 reply = exchange(next);
+        Link::wait(2);
+        if (reply != dataWord(i, page[i])) {
+          retriesTotal++;
+          logBad(p * PAGE_SIZE + i, reply, (u16)(dataWord(i, page[i]) >> 8));
+          ok = false;
+          break;
+        }
+      }
+    }
+    if (!ok) {
+      logStart();
+      logS("upload: page ");
+      logN(p);
+      logS(" failed 20 times");
+      logEnd();
+      return false;
+    }
+    tte_set_pos(0, 8 * 17);
+    print("Sending: ");
+    printNum((p * PAGE_SIZE + len) * 100 / size);
+    print("%  Retries: ");
+    printNum(retriesTotal);
+    print("   ");
+  }
+  return true;
+}
+
+static bool sendCrc(u32 crc) {
+  for (u32 k = 0; k < 4; k++) {
+    u16 w = (u16)(CMD_WCRC | (k << 8) | ((crc >> (8 * k)) & 0xFF));
+    bool ok = false;
+    for (u32 attempt = 0; attempt < MAX_RETRIES && !ok; attempt++) {
+      exchange(w);
+      Link::wait(2);
+      ok = exchange(w) == w;
+    }
+    if (!ok)
+      return false;
+  }
+  return true;
+}
+
+static u16 statusOf() {
+  exchange(CMD_STATUS);
+  Link::wait(2);
+  return exchange(CMD_STATUS);
+}
+
+static const char* writeStateText(u8 st) {
+  switch (st) {
+    case WS_OK: return "written and checked: OK";
+    case WS_CRC: return "refused: the GBA got\ndifferent data (CRC)";
+    case WS_ERASE: return "Flash ERASE failed";
+    case WS_PROGRAM: return "WRITE failed (chip did\nnot answer)";
+    case WS_VERIFY: return "CHECK failed: the save on\nthe cartridge is different";
+    case WS_UNSUPPORTED: return "this save memory cannot\nbe written";
+  }
+  return "no answer from the GBA";
+}
+
+// Hold SELECT and press A: write. B: cancel.
+static bool confirmWrite() {
+  uiStage = 1;
+  while (true) {
+    VBlankIntrWait();
+    key_poll();
+    if (key_hit(KEY_B))
+      return false;
+    if (key_hit(KEY_A) && key_is_down(KEY_SELECT))
+      return true;
+  }
+}
+
+static void writeAborted(const char* msg) {
+  logStart();
+  logS("write: not written: ");
+  logS(msg);
+  logEnd();
+  sendDone();
+  print("\n\n");
+  print(msg);
+  print("\n\nNothing was written. The\n.sav file is unchanged.\n\nSTART: back to the menu");
+  uiStage = 3;
+  waitForKey(KEY_START);
+}
+
+static void doWrite(bool testMode) {
+  uiStage = 0;
+  metaWriteState = 0;
+  metaWrittenCrc = 0;
+  keepFlash = true;
+
+  cls();
+  print("WRITE A SAVE TO THE CARTRIDGE\n\n");
+  Source src = inspectSource();
+  logStart();
+  logS("write: source kind ");
+  logN(src.kind);
+  logS(" (1 prepared, 2 previous backup, 3 raw), size ");
+  logN(src.size);
+  logEnd();
+  if (src.problem) {
+    logStart();
+    logS("write: source problem: ");
+    logS(src.problem);
+    logEnd();
+    print("Cannot write:\n");
+    print(src.problem);
+    print("\n\nNothing was written.\n\nSTART: back to the menu");
+    uiStage = 3;
+    waitForKey(KEY_START);
+    return;
+  }
+  print("Save to write (.sav file):\n");
+  print(src.kind == SRC_PREPARED ? " prepared on the PC\n"
+        : src.kind == SRC_BACKUP ? " backup from the last run\n"
+                                 : " plain save file\n");
+  if (src.size) {
+    print(" size ");
+    printNum(src.size);
+    print(" bytes\n");
+  }
+  print("\nFirst the GBA reads the\ncartridge's save (backup).\nNothing is written before\nyou confirm.\n\n");
+  print("1. Insert the game into the\n   GBA (GBA switched off)\n2. Press A here (B: back)\n3. Hold START + SELECT on the\n   GBA and switch it on");
+  uiStage = 4;
+  while (true) {
+    VBlankIntrWait();
+    key_poll();
+    if (key_hit(KEY_B)) {
+      keepFlash = false;
+      return;
+    }
+    if (key_hit(KEY_A))
+      break;
+  }
+  uiStage = 0;
+
+  Cart c;
+  if (!connectAndRead(testMode, c)) {
+    keepFlash = false;
+    return;
+  }
+  cls();
+  printCart(c);
+  if (c.crcPocket != c.crcGba) {
+    writeAborted("The backup read failed\n(CRC mismatch). Try again.");
+    keepFlash = false;
+    return;
+  }
+  u32 size = c.saveSize;
+  if (!c.writable) {
+    writeAborted(c.chipClass == CHIP_FLASH_UNKNOWN
+                     ? "Unknown Flash chip: this\ntool does not write it."
+                     : "This save memory cannot\nbe written by this tool.");
+    keepFlash = false;
+    return;
+  }
+  if (src.size && src.size != size) {
+    if (c.chipClass == CHIP_SRAM_REPRO && src.size == 0x20000)
+      writeAborted("The file is 128 KB, the\ncartridge has 64 KB SRAM.\nThe save must be converted\nfor this cartridge first.");
+    else
+      writeAborted("The file and the cartridge\nsave have different sizes.");
+    keepFlash = false;
+    return;
+  }
+  u32 srcCrc = ownFlashCrc(size);
+  logStart();
+  logS("write: new save CRC ");
+  logH(srcCrc, 8);
+  logS(", cartridge now ");
+  logH(c.crcGba, 8);
+  logEnd();
+  if (srcCrc == c.crcGba) {
+    writeAborted("The cartridge already has\nexactly this save.");
+    keepFlash = false;
+    return;
+  }
+
+  print("\nCartridge now: ");
+  printHex32(c.crcGba);
+  print("\nNew save:      ");
+  printHex32(srcCrc);
+  print("\n");
+  printNum(size);
+  print(" bytes");
+  if (src.kind == SRC_RAW)
+    print("\n(size taken from the game)");
+  print("\n\nOVERWRITE the save on the\ncartridge? The old save is\nkept in the .sav file.\n\n");
+  print("Hold SELECT + press A: WRITE\nB: cancel, change nothing");
+  if (!confirmWrite()) {
+    writeAborted("Canceled.");
+    keepFlash = false;
+    return;
+  }
+  logLine("write: confirmed by the user");
+
+  cls();
+  printCart(c);
+  print("\nSending the new save...\n");
+  if (!uploadSave(size) || !sendCrc(srcCrc)) {
+    writeAborted("Sending the new save to the\nGBA failed.");
+    keepFlash = false;
+    return;
+  }
+  logStart();
+  logS("write: new save sent, retries ");
+  logN(retriesTotal);
+  logEnd();
+
+  // Keep the backup BEFORE anything is written to the cartridge. This
+  // replaces the new save in our .sav, which the GBA now holds in its RAM.
+  print("\nStoring the backup...");
+  metaWrittenCrc = srcCrc;
+  bool fullSave = size == FLASH_SIZE;
+  if (!storeResult(ST_OK, c.type, size, c.crcPocket, c.crcGba)) {
+    keepFlash = false;
+    sendDone();
+    print("\nBACKUP COULD NOT BE STORED.\nNothing was written to the\ncartridge. Your .sav file\nmay be damaged: copy the\nsave there again.\n\nSTART: back to the menu");
+    uiStage = 3;
+    waitForKey(KEY_START);
+    return;
+  }
+  keepFlash = false;
+  print(" OK\n\nWRITING - do not switch off\nor touch the GBA!\n");
+  logLine("write: backup stored, sending COMMIT");
+
+  u8 st = 0;
+  u32 t0 = timeMs();
+  bool committed = false;
+  u32 lastAnswer = t0;
+  while (timeMs() - t0 < COMMIT_TIMEOUT_MS && timeMs() - lastAnswer < 10000) {
+    if (!committed) {
+      exchange(CMD_COMMIT);
+      Link::wait(2);
+    }
+    u16 r = statusOf();
+    if ((r & 0xFF00) == CMD_STATUS) {
+      lastAnswer = timeMs();
+      st = (u8)r;
+      if (st != WS_IDLE)
+        committed = true;
+      if (st > 100 && st != WS_IDLE)
+        break;
+      if (st <= 100) {
+        tte_set_pos(0, 8 * 16);
+        print("Writing: ");
+        printNum(st);
+        print("%   ");
+      }
+    }
+    VBlankIntrWait();
+  }
+  metaWriteState = st > 100 && st != WS_IDLE ? st : 0xFF;
+  logStart();
+  logS("write: result ");
+  logH(st, 2);
+  logS(" (F1 OK, F2 CRC, F3 erase, F4 program, F5 verify, F6 unsupported) after ");
+  logN(timeMs() - t0);
+  logS(" ms");
+  logEnd();
+  sendDone();
+
+  bool ok = st == WS_OK;
+  if (!fullSave)
+    writeMetaLog(ST_OK, c.type, size, c.crcPocket, c.crcGba, true);
+
+  cls();
+  printCart(c);
+  print("\nResult:\n");
+  print(writeStateText(metaWriteState));
+  if (ok) {
+    print("\n\nNew save on the cartridge:\n CRC32 ");
+    printHex32(srcCrc);
+  }
+  print("\nOld save (backup) in .sav:\n CRC32 ");
+  printHex32(c.crcPocket);
+  if (metaWriteState == WS_CRC || metaWriteState == WS_UNSUPPORTED)
+    print("\n\nNothing was written to the\ncartridge.");
+  else if (!ok)
+    print("\n\nThe cartridge save may be\ndamaged. Keep the .sav file!\nWriting it back = restore.");
+  print("\n\nQuit the core (Analogue\nbutton > Quit) so the Pocket\nwrites the .sav file.");
+  uiStage = 2;
+  waitForKey(KEY_START);
+}
+
+// ===========================================================================
+
 int main() {
   (void)*(volatile const char*)saveTypeTag;
 
   timeStart();
+  crcInit();
   // isr_master_nest + serial first: see host/source/main.cpp
   irq_init(isr_master_nest);
   irq_add(II_SERIAL, LINK_CABLE_MULTIBOOT_ASYNC_ISR_SERIAL);
@@ -735,18 +1393,24 @@ int main() {
     cls();
     print("Pocket GBA Save Dumper v" DUMPER_VERSION "\n");
     print(flashOk ? "Save memory: OK\n\n" : "Save memory: MISSING!\n\n");
+    print("BACK UP a cartridge save:\n");
     print("1. Cable: small purple plug\n   into the Pocket\n");
     print("2. Insert the game into the\n   GBA (GBA switched off)\n");
     print("3. Press A here\n");
     print("4. Hold START + SELECT on the\n   GBA and switch it on\n\n");
-    print("Read only: the game's save\nis never changed.\n\n");
+    print("R: WRITE the .sav file to\n   the cartridge (asks first)\n\n");
     print("L: test mode (no multiboot)");
     bool testMode = false;
+    bool write = false;
     while (true) {
       VBlankIntrWait();
       key_poll();
       if (key_hit(KEY_A))
         break;
+      if (key_hit(KEY_R)) {
+        write = true;
+        break;
+      }
       if (key_hit(KEY_L)) {
         testMode = true;
         break;
@@ -759,140 +1423,13 @@ int main() {
     logStart();
     logS("=== attempt ");
     logN(attempt);
+    logS(write ? " (write)" : "");
     logS(testMode ? " (test mode: no multiboot) ===" : " ===");
     logEnd();
 
-    cls();
-    if (!testMode) {
-      print("Sending payload...\nNow switch the GBA on while\nholding START + SELECT.\n");
-      if (!sendPayload())
-        continue;
-      print("\nPayload sent.");
-    } else {
-      print("TEST MODE - skipping multiboot\n");
-    }
-
-    if (!waitForPayload())
-      continue;
-    logLine("transfer: payload READY, reading info block");
-
-    if (!readRange(0, INFO_SIZE, false)) {
-      linkRawCable->deactivate();
-      fail("could not read the info block");
-      continue;
-    }
-    const u8* info = received;
-    if (memcmp(info, "PGSI", 4) != 0) {
-      linkRawCable->deactivate();
-      fail("info block invalid");
-      continue;
-    }
-    u8 type = info[4];
-    bool readsSame = info[5] == 1;
-    u32 saveSize = get32(&info[8]);
-    u32 crcGba = get32(&info[12]);
-    char title[13];
-    for (int i = 0; i < 12; i++) {
-      u8 ch = info[20 + i];
-      title[i] = (ch >= 0x20 && ch <= 0x7E) ? (char)ch : ' ';
-    }
-    title[12] = '\0';
-    char code[5] = {(char)info[32], (char)info[33], (char)info[34], (char)info[35], '\0'};
-    for (int i = 0; i < 4; i++)
-      if (code[i] < 0x20 || code[i] > 0x7E)
-        code[i] = '?';
-    char idString[17];
-    memcpy(idString, &info[40], 16);
-    idString[16] = '\0';
-
-    logStart();
-    logS("info: game '");
-    logS(title);
-    logS("' code ");
-    logS(code);
-    logS(", ROM ");
-    logN(get32(&info[16]) >> 20);
-    logS(" MiB, ID string '");
-    logS(idString);
-    logS("', save ");
-    logS(typeName(type));
-    logS(", GBA CRC ");
-    logH(crcGba, 8);
-    logS(readsSame ? ", reads identical" : ", READS DIFFER");
-    logEnd();
-
-    cls();
-    print("Game: ");
-    print(title);
-    print("  (");
-    print(code);
-    print(")\nSave: ");
-    print(typeName(type));
-    print("\n");
-
-    if (type == SAVE_NONE || saveSize == 0 || saveSize > SAVE_MAX) {
-      linkRawCable->deactivate();
-      fail("no save memory found\non this cartridge", ST_NO_SAVE);
-      continue;
-    }
-    if (!readsSame) {
-      linkRawCable->deactivate();
-      fail("the GBA read the save twice\nand got different data.\nClean the cartridge\ncontacts and try again",
-           ST_READS_DIFFER);
-      continue;
-    }
-
-    print("\nReceiving save...\n");
-    u32 t0 = timeMs();
-    if (!readRange(INFO_SIZE, saveSize, true)) {
-      linkRawCable->deactivate();
-      fail("transfer failed");
-      continue;
-    }
-    exchange(CMD_DONE);
-    Link::wait(4);
-    exchange(CMD_DONE);
-    linkRawCable->deactivate();
-    logStart();
-    logS("transfer: complete, ");
-    logN(saveSize);
-    logS(" bytes in ");
-    logN(timeMs() - t0);
-    logS(" ms, retries total ");
-    logN(retriesTotal);
-    logEnd();
-
-    u32 crcPocket = crc32(&received[INFO_SIZE], saveSize);
-    bool crcOk = crcPocket == crcGba;
-    logStart();
-    logS("crc: GBA ");
-    logH(crcGba, 8);
-    logS(", Pocket ");
-    logH(crcPocket, 8);
-    logS(crcOk ? " -> OK" : " -> MISMATCH");
-    logEnd();
-
-    cls();
-    print("Game: ");
-    print(title);
-    print("  (");
-    print(code);
-    print(")\nSave: ");
-    print(typeName(type));
-    print("\n\nCRC32 GBA:    ");
-    printHex32(crcGba);
-    print("\nCRC32 Pocket: ");
-    printHex32(crcPocket);
-    print(crcOk ? "\n\nCRC OK" : "\n\nCRC MISMATCH - try again");
-
-    print("\nWriting save file...");
-    bool stored = storeResult(crcOk ? ST_OK : ST_CRC_MISMATCH, type, saveSize,
-                              crcPocket, crcGba);
-    print(stored ? "\nSaved." : "\nWRITE FAILED!");
-    if (stored && crcOk && saveSize == FLASH_SIZE)
-      print("\n(128 KB: no log stored,\n note the CRC above)");
-    print("\n\nNow quit the core (Analogue\nbutton > Quit) so the Pocket\nwrites the .sav file.");
-    print("\n\nSTART: run again");
-    waitForKey(KEY_START);
+    if (write)
+      doWrite(false);
+    else
+      doRead(testMode);
   }
 }

@@ -23,6 +23,7 @@ jobs:
             host/pocket-gba-bios-dumper.gba
             save-host/pocket-gba-save-dumper.gba
             tools/extract-save.ps1
+            tools/prepare-write.ps1
             docs/SAVE-DUMPER.md
             tools/read-log.ps1
             tools/verify-dump.ps1

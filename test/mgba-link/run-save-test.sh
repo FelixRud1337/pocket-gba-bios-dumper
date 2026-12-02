@@ -44,4 +44,7 @@ run flash128  3 receiver/receiver_save3.gba 1
 run eeprom8k  4 receiver/receiver_save4.gba 1
 run eeprom512 5 receiver/receiver_save4.gba 1
 run no-save   1 receiver/receiver.gba       4 sram
+# Reproduction cartridge: FLASH1M ID string, but SRAM. Reading must not
+# change the SRAM (v0.4.x sent the bank switch command into it).
+run repro     1 receiver/receiver_save3.gba 1 sram
 [ "$fails" -eq 0 ]

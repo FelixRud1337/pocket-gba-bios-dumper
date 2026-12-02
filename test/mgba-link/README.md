@@ -126,3 +126,33 @@ timing is not exact).
 What it does **not** show: that a real GBA BIOS starts the multiboot with a
 cartridge inserted and START + SELECT held, real EEPROM / Flash chip timing,
 and the EEPROM size test on a real 512-byte chip.
+
+## Save writer test
+
+`run-write-test.sh` runs the **write mode** of the save dumper (button R).
+The host's 128 KiB Flash starts with a new save (made like
+`tools/prepare-write.ps1` does), the emulated cartridge with an old one. The
+harness presses R, A, and on the confirmation screen SELECT + A (or B). It
+finds the screens through the host's `uiStage` variable (address from
+`arm-none-eabi-nm`).
+
+| Run | Cartridge | Expected |
+|---|---|---|
+| sram, flash64, eeprom8k | SRAM 32 KiB / Flash 64 KiB (Panasonic ID) / EEPROM 8 KiB | cartridge = new save, host `.sav` = old save, write state `F1` |
+| flash128 | Flash 128 KiB (Sanyo ID), plain 128 KiB file without marker | same |
+| repro | `FLASH1M_V103` string, but SRAM | detected as SRAM, written with plain writes |
+| cancel | B instead of SELECT + A | both unchanged |
+| mismatch | 32 KiB file, 64 KiB Flash cartridge | refused, both unchanged |
+| undo | the host `.sav` of the flash64 run, written back | cartridge = old save again |
+
+```sh
+test/mgba-link/run-write-test.sh
+```
+
+Result on 2026-12-02 (mGBA commit 134f589): all 8 runs PASS, 0 retries.
+Not covered: EEPROM 512 B (mGBA treats it as 8 KiB), Atmel / Macronix /
+SST chip IDs (mGBA only emulates the Panasonic and Sanyo IDs), and real chip
+timing.
+
+`run-save-test.sh` also has a `repro` run since v0.5.0: reading a
+reproduction cartridge must give back exactly the SRAM content.
