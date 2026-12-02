@@ -55,9 +55,24 @@ int main(void) {
   tte_write("\n0x04000800 = 0x");
   hex(buf, value, 8);
   tte_write(buf);
-  tte_write("\n\nSwitching to GBC mode in 2 s.\nThe Pocket shows the result.\n\n"
+  // The Pocket can only receive in Normal mode when its SI line is not tied
+  // to ground. The small purple plug of the GBA link cable grounds SI (that
+  // is how Multi-Play finds the master), so after the multiboot the cable
+  // ends are swapped: purple plug into this GBA, grey plug into the Pocket.
+  tte_write("\n\nNOW SWAP THE CABLE ENDS:\n"
+            " purple plug -> this GBA SP\n"
+            " grey plug   -> the Pocket\n\n"
+            "Then press A on this GBA SP.\n"
+            "The Pocket shows the result.\n\n"
             "Afterwards switch this GBA\noff and on again.");
-  for (int i = 0; i < 120; i++)
+  while (1) {
+    VBlankIntrWait();
+    key_poll();
+    if (key_hit(KEY_A))
+      break;
+  }
+  tte_write("\n\nSwitching to GBC mode...");
+  for (int i = 0; i < 30; i++)
     VBlankIntrWait();
 
   // From here on: no interrupts, no library calls (IWRAM gets overwritten).

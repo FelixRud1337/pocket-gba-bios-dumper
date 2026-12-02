@@ -121,8 +121,13 @@ Non-zero bytes in `0x0000-0x08FF` for any setting would be new information.
   Whether the Pocket's GBA core supports Normal mode with internal clock is
   untested. If the baseline shows `NONE` with only `FF` bytes, this is the
   first suspect.
-- The GB serial port of a GBA in GBC mode over the GBA link cable (AGB-005) is
-  expected to work like a GBA-to-GBA Normal mode link, but untested here.
+- **Cable direction (found in the first hardware run, v0.1.0).** The small
+  purple plug of the GBA link cable ties SI to ground; that is how Multi-Play
+  finds the master. With the purple plug in the Pocket, the Pocket read only
+  `00` in Normal mode (78,880 bytes in 30 s, no frame). Since v0.1.2 the cable
+  ends are swapped after the multiboot (grey plug into the Pocket, purple plug
+  into the GBA SP), and the GBA SP waits for **A** before it switches.
+  Menu **B** ("listen only") shows what the Pocket reads with no multiboot.
 
 ## Tested so far
 
@@ -141,10 +146,12 @@ Non-zero bytes in `0x0000-0x08FF` for any setting would be new information.
 2. Link cable: small purple plug into the Pocket, large grey plug into the
    GBA SP. **No cartridge** in the GBA SP.
 3. Start the ROM on the Pocket. Choose `100` (baseline), press **A**, switch
-   on the GBA SP.
-4. Wait for the result on the Pocket. Switch the GBA SP **off** (it stays in
-   GBC mode until then).
-5. Choose the next combination and repeat. Results stay in SRAM.
+   on the GBA SP. It receives the payload.
+4. **Swap the cable ends** as both screens say: grey plug into the Pocket,
+   purple plug into the GBA SP. Then press **A** on the GBA SP.
+5. Wait for the result on the Pocket. Switch the GBA SP **off** and put the
+   purple plug back into the Pocket. Choose the next combination and repeat.
+   Results stay in SRAM.
 6. Quit the core so the Pocket writes the `.sav` file, then on the PC:
 
    ```powershell

@@ -21,7 +21,7 @@
 #include "payload_bin.h"   // generated from data/payload.bin (bin2o)
 #include "frame.h"
 
-#define TEST_VERSION "0.1.0"
+#define TEST_VERSION "0.1.2"
 
 extern "C" {
 __attribute__((used, aligned(4))) const char saveTypeTag[] = "SRAM_V113";
@@ -36,7 +36,7 @@ static GbctParser parser EWRAM_BSS;
 static u8 firstBody[GBCT_BODY_LEN] EWRAM_BSS;
 
 constexpr u32 TEST_REG_DEFAULT = 0x0D000020;
-constexpr u32 RECEIVE_TIMEOUT_MS = 30000;
+constexpr u32 RECEIVE_TIMEOUT_MS = 120000;   // includes swapping the cable ends
 constexpr u32 FRAMES_WANTED = 3;
 
 // --- SRAM layout (32 KiB) ---------------------------------------------------
@@ -419,7 +419,7 @@ static void receiveFrames(RunResult& r) {
     }
     if (r.bytes - lastShow >= 512) {
       lastShow = r.bytes;
-      tte_set_pos(0, 8 * 10);
+      tte_set_pos(0, 8 * 17);
       print("Bytes: ");
       printNum(r.bytes);
       print("  good: ");
@@ -537,7 +537,7 @@ static void showResult(u32 variant, const RunResult& r, u8 status, u32 nonZero, 
     print(nonZero ? "\n\n** NEW DATA! Keep the .sav\n   private, do not share. **"
                   : "\n\nNothing visible (all 00).");
   }
-  print("\n\nSwitch the GBA SP off.\nSTART: back to the menu");
+  print("\n\nSwitch the GBA SP off, purple\nplug back into the Pocket.\nSTART: back to the menu");
 }
 
 static void runTest(u32 variant) {
@@ -556,7 +556,7 @@ static void runTest(u32 variant) {
     return;
 
   tte_set_pos(0, 8 * 8);
-  print("Payload sent. Waiting for\nGBC data (up to 30 s)...\nSELECT cancels");
+  print("Payload sent.\n\nNOW SWAP THE CABLE ENDS:\n grey plug   -> Pocket\n purple plug -> GBA SP\nthen press A on the GBA SP.\n\n(waits up to 2 min,\n SELECT cancels)");
   RunResult r;
   receiveFrames(r);
 
@@ -588,6 +588,72 @@ static void runTest(u32 variant) {
 }
 
 // ===========================================================================
+// Diagnostics: listen only, no multiboot. Shows what the Pocket reads in
+// Normal mode when nothing (or a switched-off GBA) is connected, and the
+// level of the SI line (SIOCNT bit 2).
+// ===========================================================================
+
+static void listenTest() {
+  cls();
+  print("Listen only (no multiboot)\n\nNormal mode 8 bit, 256 KiHz\n10 seconds...\n");
+  logLine("=== listen only ===");
+  normalModeOn();
+  u32 zero = 0, ff = 0, other = 0, siHigh = 0, siLow = 0, bytes = 0;
+  u8 last[8] = {0};
+  u32 start = timeMs();
+  while (timeMs() - start < 10000) {
+    if (R_SIOCNT & 0x0004)
+      siHigh++;
+    else
+      siLow++;
+    u8 b = normalXfer(0x00);
+    waitTicks(BYTE_GAP_TICKS);
+    last[bytes & 7] = b;
+    bytes++;
+    if (b == 0x00)
+      zero++;
+    else if (b == 0xFF)
+      ff++;
+    else
+      other++;
+  }
+  R_SIOCNT = 0;
+  logStart();
+  logS("listen: bytes ");
+  logN(bytes);
+  logS(", 00 ");
+  logN(zero);
+  logS(", FF ");
+  logN(ff);
+  logS(", other ");
+  logN(other);
+  logS(", SI high ");
+  logN(siHigh);
+  logS(", SI low ");
+  logN(siLow);
+  logEnd();
+  print("\nBytes: ");
+  printNum(bytes);
+  print("\n  00:    ");
+  printNum(zero);
+  print("\n  FF:    ");
+  printNum(ff);
+  print("\n  other: ");
+  printNum(other);
+  print("\nSI line high: ");
+  printNum(siHigh);
+  print("\nSI line low:  ");
+  printNum(siLow);
+  print("\nLast: ");
+  for (u32 i = 0; i < 8; i++) {
+    printHex(last[(bytes + i) & 7], 2);
+    print(" ");
+  }
+  print("\n\nSTART: back to the menu");
+  waitForKey(KEY_START);
+}
+
+// ===========================================================================
 
 static void drawMenu(u32 sel) {
   cls();
@@ -609,7 +675,7 @@ static void drawMenu(u32 sel) {
       printNum(sramRead32(slotBase(v) + META + 0x14));
     print("\n");
   }
-  print("\nUp/Down: choose bits\nA: run test   (GBA SP: no\n   cartridge, switch it on)\n");
+  print("\nUp/Down: choose bits\nA: run test   (GBA SP: no\n   cartridge, switch it on)\nB: listen only (diagnostics)\n");
   print("100 = known boot-ROM skip,\nrun it first as baseline.");
 }
 
@@ -641,6 +707,10 @@ int main() {
     } else if (key_hit(KEY_A)) {
       runTest(sel);
       // serial IRQ back on for the next multiboot
+      REG_IE |= IRQ_SERIAL;
+      drawMenu(sel);
+    } else if (key_hit(KEY_B)) {
+      listenTest();
       REG_IE |= IRQ_SERIAL;
       drawMenu(sel);
     }
