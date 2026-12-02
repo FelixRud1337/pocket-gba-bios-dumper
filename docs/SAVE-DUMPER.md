@@ -5,12 +5,16 @@ that is inserted in a real GBA, over the link cable, with the Analogue Pocket
 as host. It is a second ROM next to the BIOS dumper and uses the same
 multiboot and Multi-Play link code.
 
-It is **read only** towards the cartridge. It never writes save data to it.
+**Reading (backup)** never changes the cartridge's save. Since v0.5.0 it can
+also **write** a save to the cartridge (menu button **R**, see
+[Writing a save](#writing-a-save-v050-experimental)). Writing only happens
+after the old save has been read and kept, and after you confirm on the
+Pocket.
 
 | Part | Runs on | Role |
 |---|---|---|
 | **save-host** (`save-host/`) | Analogue Pocket, openFPGA GBA core | Link master. Multiboots the payload, pulls the save, writes it into its own 128 KiB Flash save, which the Pocket stores as `Saves/gba/common/pocket-gba-save-dumper.sav`. |
-| **save-payload** (`save-payload/`) | Real GBA / GBA SP / Game Boy Micro **with the game cartridge inserted** | Link slave. Detects the save type, reads the save twice, serves it. |
+| **save-payload** (`save-payload/`) | Real GBA / GBA SP / Game Boy Micro **with the game cartridge inserted** | Link slave. Detects the save type, reads the save twice, serves it. In write mode it receives the new save, writes it and reads it back. |
 
 ## Starting the GBA with a cartridge inserted
 
@@ -37,13 +41,60 @@ The payload looks for the ID string of Nintendo's save library in the ROM
 | `FLASH1M_V` | Flash | 128 KiB | 8-bit reads, bank switch command (`AA 55 B0`, bank) between the two 64 KiB halves |
 | `EEPROM_V` | EEPROM | 512 B or 8 KiB | DMA3 read requests at `0x0DFFFF00` |
 
-What the payload sends to the cartridge:
+What the payload sends to the cartridge when it **reads**:
 
-- **SRAM, 64 KiB Flash:** nothing, only reads.
-- **128 KiB Flash:** only the bank switch command, which the game itself uses
-  all the time. No erase, no program command.
-- **EEPROM:** only read requests (they start with the bits `1 1`; a write
-  request starts with `1 0` and is never built).
+- **SRAM:** nothing, only reads.
+- **Flash:** first the chip ID command (games send it too), then for
+  128 KiB Flash the bank switch command. No erase, no program command.
+- **EEPROM:** only read requests (they start with the bits `1 1`).
+
+### Reproduction cartridges (SRAM instead of Flash)
+
+Many reproduction ("repro", bootleg) cartridges of Flash games have a
+battery-backed SRAM chip instead of Flash and a patched ROM. The ROM still
+contains the `FLASH..._V` ID string. Flash commands are byte writes to fixed
+addresses, so on SRAM they would **overwrite save bytes** (v0.4.x sent the
+bank switch command, which changed 3 bytes of such a save).
+
+Since v0.5.0 the payload checks the chip first, before any bank switch:
+
+1. It reads the bytes at `0x2AAA` and `0x5555`.
+2. It sends the Flash ID command (`AA` to `0x5555`, `55` to `0x2AAA`, `90` to
+   `0x5555`) and reads `0x0000`, `0x0001`, `0x2AAA`, `0x5555`, then leaves ID
+   mode.
+3. If `0x2AAA` reads `55` and `0x5555` reads `90`, the chip simply stored the
+   command: it is **SRAM**. The two old bytes are written back right away.
+   The SRAM test comes first on purpose: a Flash chip mistaken for SRAM is
+   harmless (plain writes are ignored by Flash and the check after writing
+   fails), SRAM mistaken for Flash would get erase commands.
+4. Otherwise the ID must be one of the known chips (below), or the chip is
+   "unknown Flash" (read, but never written).
+
+The SRAM size is found by comparing the two 32 KiB halves (a 32 KiB chip
+repeats). The save type is then shown as "SRAM 32 KB" or "SRAM 64 KB" with
+the note "reproduction cartridge".
+
+**Limits:** a 64 KiB SRAM repro of a 128 KiB game (Pokémon Emerald, Ruby,
+Sapphire, FireRed, LeafGreen) uses a patched ROM with its **own save layout**
+(for example only one save slot). A normal 128 KiB save does not fit it; the
+tool refuses to write it ("must be converted for this cartridge first").
+"Batteryless" repros keep the save in the ROM's Flash chip and copy it to
+SRAM at power on; a save written into their SRAM is lost when the power goes
+off. Neither case is handled.
+
+Known Flash chips (GBATEK "GBA Cart Backup Flash ROM"):
+
+| ID (`0x0000`, `0x0001`) | Chip | Size | How it is written |
+|---|---|---|---|
+| `BF D4` | SST | 64 KiB | erase 4 KiB sector, program bytes |
+| `1F 3D` | Atmel | 64 KiB | 128-byte pages (no separate erase) |
+| `32 1B` | Panasonic | 64 KiB | erase 4 KiB sector, program bytes |
+| `C2 1C` | Macronix | 64 KiB | erase 4 KiB sector, program bytes |
+| `C2 09` | Macronix | 128 KiB | bank switch, erase sector, program bytes |
+| `62 13` | Sanyo | 128 KiB | bank switch, erase sector, program bytes |
+
+The chip size must match the game's ID string, otherwise the save is not
+written.
 
 EEPROM size: the first 2 KiB are read with 14-bit addresses. A 512-byte chip
 answers every request with block 0, so if all 256 blocks are equal the chip is
@@ -87,6 +138,11 @@ Info block:
 | 16 | ROM size estimate (u32) |
 | 20 | cartridge header `0xA0..0xB3`: title (12), game code (4), maker (2), ... |
 | 40 | ID string found in the ROM (16, zero padded) |
+| 56 | Flash ID: manufacturer (56), device (57), 0 if none |
+| 58 | chip class: 0 SRAM / EEPROM game, 1 known Flash, 2 unknown Flash, 3 SRAM on a reproduction cartridge |
+| 59 | 1 = the payload can write this save memory |
+
+Save type 6 = SRAM 64 KiB (reproduction cartridge).
 
 ## The `.sav` file on the Pocket
 
@@ -107,9 +163,12 @@ Meta block at `0x10000`:
 | 0 | `"PGSD"` |
 | 4 | status: 1 OK, 2 CRC mismatch, 3 reads differ, 4 no save memory found, 5 failed |
 | 5 | save type |
+| 6 | write result: 0 = this was a read only; `F1` written and checked OK, `F2` refused (CRC), `F3` erase failed, `F4` program failed, `F5` check after writing failed, `F6` not writable, `FF` no answer |
+| 7 | chip class (info block byte 58) |
 | 8 | save size (u32) |
 | 12 | CRC32 calculated on the Pocket (u32) |
 | 16 | CRC32 calculated on the GBA (u32) |
+| 20 | write mode: CRC32 of the save written to the cartridge (u32) |
 | 64 | copy of the info block |
 
 `tools/extract-save.ps1` reads this, checks the CRC32 and writes the save with
@@ -118,11 +177,108 @@ its real size, ready to be used by the Pocket core or an emulator.
 **Every attempt replaces the previous result.** Copy the `.sav` away after
 each successful run.
 
+## Writing a save (v0.5.0, experimental)
+
+Press **R** in the menu. The save that is written is the one in the save
+dumper's own file `Saves/gba/common/pocket-gba-save-dumper.sav`. It works like
+a swap: the file's save goes onto the cartridge, and the cartridge's old save
+ends up in the file.
+
+### Preparing the file
+
+`tools/prepare-write.ps1` turns a normal game save into that 128 KiB file:
+
+| Save | File content |
+|---|---|
+| 64 KiB or less | the save at `0x00000`, `0xFF` up to `0x10000`, then the marker block below, then `0xFF` |
+| 128 KiB | the save as it is (no room for a marker) |
+
+Marker block at `0x10000`:
+
+| Offset | Content |
+|---|---|
+| 0 | `"PGSW"` |
+| 4 | format version (1) |
+| 8 | save size (u32) |
+| 12 | CRC32 of the save (u32) |
+
+What the Pocket accepts as "the save to write":
+
+| File | Size used | Check |
+|---|---|---|
+| `"PGSW"` marker | from the marker | CRC32 must match, size must match the cartridge |
+| `"PGSD"` marker, status OK (the result of an earlier read or write) | from the meta block | size must match the cartridge |
+| `"PGSD"`, other status (only an error log) | refused | |
+| no marker, not empty (e.g. a 128 KiB save) | the cartridge's save size | shown as "size taken from the game" |
+| all `0xFF` | refused ("the .sav file is empty") | |
+
+### Steps
+
+1. **Pocket:** show what is in the file (kind, size). Press A.
+2. Multiboot and **read the cartridge's save** exactly like a backup (read
+   twice on the GBA, CRC32 compared on the Pocket). This copy stays in the
+   Pocket's RAM.
+3. **Checks:** the backup CRC must match; the payload must be able to write
+   the chip (info byte 59); the sizes must match; if the cartridge already
+   has exactly this save, nothing is done.
+4. **Confirmation screen:** game, save type, chip note, CRC32 of the save on
+   the cartridge now and of the new save. **Hold SELECT and press A** to
+   write; **B** cancels. Canceling, and every error up to here, leaves both
+   the cartridge and the `.sav` file unchanged.
+5. **Send the new save** to the GBA (below). The GBA keeps it in its RAM.
+6. **Store the backup** in the Pocket's Flash, **before anything is
+   written** (this replaces the new save in the file; the GBA has it now).
+   If this fails, the write is not started.
+7. **COMMIT:** the GBA compares the CRC32 of what it received with the CRC32
+   the Pocket sent. Only if they match, it writes, then reads the whole save
+   back and compares it byte by byte.
+8. The result is stored in the meta block (byte 6, for saves of 64 KiB or
+   less) and shown on both screens.
+
+**Undo:** after the run the file holds the cartridge's old save (a `"PGSD"`
+file, or for 128 KiB the plain save). Running the write again puts it back
+on the cartridge. Copy the file away first if you want to keep it
+(`tools/extract-save.ps1` shows the write result too).
+
+### How the payload writes
+
+- **SRAM:** plain byte writes.
+- **EEPROM:** write request `1 0` + address (6 or 14 bits) + 64 data bits +
+  `0` by DMA3, then wait until the chip reads `1` (ready), per 8-byte block.
+- **Flash (not Atmel):** per 4 KiB sector: erase (`AA 55 80 AA 55` + `30` at
+  the sector), wait until it reads `FF` and check the whole sector; then
+  program every byte that is not `FF` (`AA 55 A0` + byte) and wait until it
+  reads back. Up to 3 tries each, with the terminate command (`F0`) after a
+  timeout (needed by Sanyo chips). 128 KiB: bank switch before each half.
+- **Atmel:** `AA 55 A0` + 128 bytes per page, wait, compare the page.
+
+Interrupts are off only during each command sequence, so the GBA keeps
+answering the Pocket's status requests while it writes.
+
+### Transfer, Pocket to GBA
+
+| Master sends | Slave puts into `SIOMLT_SEND` |
+|---|---|
+| `0x9000 \| page` (4 KiB page, 0..31) | echo; next data goes to the start of that page |
+| `0x4000 \| (tag << 8) \| byte`, tag = position in the page `& 0x3F` | echo, or `0x3EEE` if the tag is not the expected one |
+| `0xE000 \| (k << 8) \| byte` (k = 0..3) | echo; byte k of the CRC32 of the new save |
+| `0xE5A5` (COMMIT) | `0xE700 \| state` |
+| `0xE700` (STATUS) | `0xE700 \| state`: 0..100 = percent written, `F0` idle, `F1`..`F6` result (see meta byte 6) |
+
+The Pocket checks every echo (it arrives with the next transfer). A page with
+a wrong echo is sent again from its start. One byte per transfer, so sending
+128 KiB takes about as long as reading it.
+
 ## Tests
 
-- mGBA headless link test, all save types and a cartridge without save
-  memory: [test/mgba-link/README.md](../test/mgba-link/README.md)
+- mGBA headless link test, all save types, a cartridge without save
+  memory and a reproduction cartridge (FLASH1M string, SRAM chip):
+  [test/mgba-link/README.md](../test/mgba-link/README.md)
   (`run-save-test.sh`).
+- Writing, in mGBA (`run-write-test.sh`): SRAM, Flash 64 KiB, Flash 128 KiB,
+  EEPROM 8 KiB, the reproduction cartridge, cancel, size mismatch and undo.
+  All pass. **Not yet tested on real hardware.** EEPROM 512 B writing cannot
+  be tested in mGBA (it does not tell 512 B from 8 KiB).
 - Real hardware (GBA SP, AGB-005): EEPROM 512 B (Rayman Raving Rabbids) and
   EEPROM 8 KiB (NES Classic Zelda, byte-identical to the CartTools dump),
   both 0 retries. Flash 128 KiB (Pokémon Emerald): CRC `AFB8B2FF`

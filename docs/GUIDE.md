@@ -71,8 +71,7 @@ show the same checksum (CRC32 `81977335`), so the BIOS arrived without errors.*
 
 ## Part 2: Back up a cartridge save
 
-The save dumper **only reads**. It never writes anything to the cartridge, so
-your save stays untouched.
+Backing up **only reads**. It never changes the save on the cartridge.
 
 1. Switch the GBA **off** and insert the game. Connect the cable.
 2. On the Pocket, start **pocket-gba-save-dumper** and press **A**.
@@ -108,6 +107,49 @@ Tested on a real GBA SP:
 | Pokémon Emerald | Flash 128 KB | CRC OK, about 1 minute |
 
 SRAM and Flash 64 KB are only tested in the emulator so far.
+
+---
+
+## Part 3: Put a save onto a cartridge (experimental)
+
+> **New in v0.5.0 and only tested in the emulator so far.** Use a cartridge
+> whose save you don't mind losing for your first try, and keep a copy of
+> every save you care about.
+
+This copies a save file **onto** the cartridge, for example a save from the
+Pocket's own GBA core. The tool first reads the cartridge's old save and keeps
+it, so you can undo it.
+
+1. Copy away `Saves\gba\common\pocket-gba-save-dumper.sav` from the SD card
+   if it still holds a backup you want to keep.
+2. On the PC, in PowerShell (your save file is not changed):
+
+   ```powershell
+   .\tools\prepare-write.ps1 -SavPath ".\My Game.sav" -OutPath "F:\Saves\gba\common\pocket-gba-save-dumper.sav" -Force
+   ```
+
+   The script shows a CRC32. Write it down.
+3. Switch the GBA **off**, insert the game, connect the cable.
+4. On the Pocket, start **pocket-gba-save-dumper** and press **R**. It shows
+   the save it is going to write. Press **A**.
+5. On the GBA, **hold START + SELECT** while switching it on.
+6. The GBA reads the cartridge's old save. The Pocket then shows:
+   - **Cartridge now:** the CRC32 of the old save
+   - **New save:** the CRC32 from step 2
+
+   If everything looks right, **hold SELECT and press A**. To stop, press
+   **B**: nothing changes, neither on the cartridge nor on the SD card.
+7. Wait. Don't switch anything off. The GBA writes the save and then reads it
+   back to check it. The Pocket shows **"written and checked: OK"**.
+8. Quit the core (**Analogue button → Quit**). The `.sav` file on the SD card
+   now holds the cartridge's **old** save. To undo, run step 4 to 8 again.
+
+| Message | What it means |
+|---|---|
+| "The file and the cartridge save have different sizes." | The save belongs to a different game or a different cartridge type. Nothing was written. |
+| "The file is 128 KB, the cartridge has 64 KB SRAM." | A reproduction cartridge with a patched game. The save would have to be converted first. Nothing was written. |
+| "Unknown Flash chip" | The tool doesn't know how to write this chip. Nothing was written. |
+| "CHECK failed" | The cartridge save is different from what was written. Keep the `.sav` file (it holds the old save) and try again. |
 
 ---
 

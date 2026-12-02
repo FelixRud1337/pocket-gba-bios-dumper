@@ -25,6 +25,7 @@ jobs:
             gbc-test/host/pocket-gbc-boot-test.gba
             docs/GBC-BOOT-TEST.md
             tools/extract-save.ps1
+            tools/prepare-write.ps1
             docs/SAVE-DUMPER.md
             tools/read-log.ps1
             tools/verify-dump.ps1

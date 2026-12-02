@@ -49,7 +49,7 @@ jobs:
           D="pocket-gba-dumper-$TAG"
           mkdir -p "$D/tools" "$D/docs/images" "$D/licenses"
           cp roms/host/pocket-gba-bios-dumper.gba roms/save-host/pocket-gba-save-dumper.gba "$D/"
-          cp tools/verify-dump.ps1 tools/read-log.ps1 tools/extract-save.ps1 "$D/tools/"
+          cp tools/verify-dump.ps1 tools/read-log.ps1 tools/extract-save.ps1 tools/prepare-write.ps1 "$D/tools/"
           cp README.md LICENSE NOTICE.md "$D/"
           cp docs/GUIDE.md docs/SAVE-DUMPER.md docs/PROTOCOL.md "$D/docs/"
           cp docs/images/*.jpg "$D/docs/images/"

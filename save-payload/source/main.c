@@ -2,13 +2,19 @@
 // cartridge inserted. It reads the cartridge's save memory and serves it to
 // the link master byte by byte. See docs/SAVE-DUMPER.md.
 //
-// READ-ONLY towards the cartridge: this program never writes save data.
-// The only things it ever sends to the cartridge are
-//   - EEPROM read requests (they start with the bits "11"; a write starts
-//     with "10" and is never built here),
-//   - for 128 KiB Flash: the documented bank switch command, which every game
-//     with this chip sends all the time to reach its second 64 KiB half.
-// SRAM and 64 KiB Flash are only read.
+// Reading (backup) changes nothing on the cartridge. What it sends:
+//   - EEPROM read requests (they start with the bits "11"),
+//   - for Flash: the chip ID command (which games send too) and, for
+//     128 KiB Flash, the bank switch command. The ID command is sent before
+//     anything else, so a "Flash" game on a reproduction cartridge that
+//     really has SRAM is recognised: the three bytes the command wrote into
+//     the SRAM are put back right away, and no bank switch is ever sent to it.
+// SRAM is only read.
+//
+// Writing happens ONLY after the host sent the whole new save, its CRC32
+// matched, and the host sent the COMMIT command (after the user confirmed
+// on the Pocket). The host has a backup of the old save at that point.
+// After writing, the save is read back and compared.
 //
 // Save type detection (ID strings in the ROM), the EEPROM read packets and the
 // EEPROM size test follow FIX94's gba-link-cable-dumper, libSave.c (MIT,
@@ -27,6 +33,24 @@
 #define CMD_PAGE    0xA000   // 0xA000 | page  (page = 4 KiB of the served data)
 #define RPL_PAGE    0xA000   // echo
 #define PAGE_SIZE   0x1000
+// Write mode (host -> GBA), see docs/SAVE-DUMPER.md
+#define CMD_WPAGE   0x9000   // 0x9000 | page: following data goes to this 4 KiB page
+#define RPL_WPAGE   0x9000   // echo
+#define CMD_WDATA   0x4000   // 0x4000 | (tag << 8) | byte, tag = position & 0x3F
+#define RPL_WERR    0x3EEE   // data byte out of order (lost transfer)
+#define CMD_WCRC    0xE000   // 0xE000 | (k << 8) | byte k of the CRC32 (k = 0..3)
+#define CMD_COMMIT  0xE5A5   // write the received save to the cartridge
+#define CMD_STATUS  0xE700   // reply 0xE700 | write state
+#define RPL_STATUS  0xE700
+
+// Write state (low byte of RPL_STATUS). 0..100 = progress in percent.
+#define WS_IDLE        0xF0   // nothing written (yet)
+#define WS_OK          0xF1   // written and verified
+#define WS_CRC         0xF2   // received data does not match the CRC: refused
+#define WS_ERASE       0xF3   // Flash erase failed
+#define WS_PROGRAM     0xF4   // Flash / EEPROM program failed (timeout)
+#define WS_VERIFY      0xF5   // read back differs
+#define WS_UNSUPPORTED 0xF6   // this save memory cannot be written by this tool
 
 // Served data = INFO block + save data
 #define INFO_SIZE   64
@@ -39,6 +63,15 @@ enum {
   SAVE_FLASH_128K = 3,
   SAVE_EEPROM_512 = 4,
   SAVE_EEPROM_8K = 5,
+  SAVE_SRAM_64K = 6,   // "Flash" game on a reproduction cartridge with SRAM
+};
+
+// Chip class (info block byte 58)
+enum {
+  CHIP_NA = 0,          // SRAM / EEPROM game: no ID to read
+  CHIP_FLASH = 1,       // Flash chip with a known ID
+  CHIP_FLASH_UNKNOWN = 2,
+  CHIP_SRAM_REPRO = 3,  // Flash ID string in the ROM, but the chip is SRAM
 };
 
 // Info block layout (little endian), see docs/SAVE-DUMPER.md
@@ -52,7 +85,10 @@ enum {
 //  16  ROM size estimate in bytes (u32)
 //  20  cartridge header 0xA0..0xB3: title (12), game code (4), maker (2), 0x96, unit
 //  40  ID string found in the ROM, zero padded (16)
-//  56  reserved
+//  56  Flash ID: manufacturer (byte 56), device (byte 57); 0 if none
+//  58  chip class (enum above)
+//  59  1 = this tool can write this save memory
+//  60  reserved
 
 #define R_SIOMULTI0   (*(vu16*)0x04000120)
 #define R_SIOCNT      (*(vu16*)0x04000128)
@@ -75,6 +111,15 @@ static volatile u32 page = 0;
 static volatile u32 lastRequest = 0;
 static volatile bool helloSeen = false;
 static volatile bool done = false;
+
+// Write mode. The new save is received into the save area of `served`
+// (the backup there has already been sent to the host by then).
+static volatile u32 wPage = 0;
+static volatile u32 wPos = 0;
+static volatile bool wStarted = false;
+static volatile u32 wCrc = 0;          // CRC32 announced by the host
+static volatile bool commitRequested = false;
+static volatile u8 wState = WS_IDLE;
 
 // ===========================================================================
 // Small helpers
@@ -232,15 +277,192 @@ static u32 eepromSizeTest(void) {
   return SAVE_EEPROM_512;
 }
 
+// EEPROM write: request "1 0" + address + 64 data bits MSB first + "0".
+// Then the chip is busy (reads 0) until the write is done (reads 1).
+static bool eepromWriteBlock(u32 block, u32 addrBits, const u8* src) {
+  u16 packet[2 + 14 + 64 + 1];
+  u32 n = 0;
+  packet[n++] = 1;
+  packet[n++] = 0;
+  for (int b = (int)addrBits - 1; b >= 0; b--)
+    packet[n++] = (block >> b) & 1;
+  for (int byte = 0; byte < 8; byte++)
+    for (int bit = 7; bit >= 0; bit--)
+      packet[n++] = (src[byte] >> bit) & 1;
+  packet[n++] = 0;
+
+  u32 ime = REG_IME;
+  REG_IME = 0;
+  eepromDma(packet, (void*)EEPROM_ADDR, n);
+  REG_IME = ime;
+
+  // About 6-10 ms per block on real chips. Generous timeout.
+  for (u32 t = 0; t < 400000; t++) {
+    if (*(vu16*)EEPROM_ADDR & 1)
+      return true;
+  }
+  return false;
+}
+
 // ===========================================================================
-// Flash (read only, plus bank switch for 128 KiB)
+// Flash
 // ===========================================================================
 
-static void flashBank(u32 bank) {
+static void flashCmd(u8 cmd) {
   SRAM8[0x5555] = 0xAA;
   SRAM8[0x2AAA] = 0x55;
-  SRAM8[0x5555] = 0xB0;
+  SRAM8[0x5555] = cmd;
+}
+
+static void flashBank(u32 bank) {
+  flashCmd(0xB0);
   SRAM8[0x0000] = (u8)bank;
+}
+
+static u8 flashMfg = 0, flashDev = 0;
+static int chipClass = CHIP_NA;
+
+// Known chips (GBATEK "GBA Cart Backup Flash ROM"): manufacturer, device, size
+static u32 flashChipSize(u8 mfg, u8 dev) {
+  if (mfg == 0xBF && dev == 0xD4) return 0x10000;   // SST
+  if (mfg == 0x1F && dev == 0x3D) return 0x10000;   // Atmel (128-byte pages)
+  if (mfg == 0x32 && dev == 0x1B) return 0x10000;   // Panasonic
+  if (mfg == 0xC2 && dev == 0x1C) return 0x10000;   // Macronix 64K
+  if (mfg == 0xC2 && dev == 0x09) return 0x20000;   // Macronix 128K
+  if (mfg == 0x62 && dev == 0x13) return 0x20000;   // Sanyo 128K
+  return 0;
+}
+
+static void delayLoops(u32 n) {
+  for (vu32 i = 0; i < n; i++)
+    ;
+}
+
+// Sends the Flash ID command, BEFORE anything else touches the chip.
+// A real Flash chip shows its ID and keeps its data. SRAM just stores the
+// bytes of the command (0x55 at 0x2AAA, 0x90 at 0x5555): then we know it is
+// SRAM and put the two old bytes back.
+static void flashProbe(void) {
+  u8 old2 = SRAM8[0x2AAA];
+  u8 old5 = SRAM8[0x5555];
+  u32 ime = REG_IME;
+  REG_IME = 0;
+  flashCmd(0x90);
+  delayLoops(2000);
+  u8 m = SRAM8[0x0000];
+  u8 d = SRAM8[0x0001];
+  u8 r2 = SRAM8[0x2AAA];
+  u8 r5 = SRAM8[0x5555];
+  flashCmd(0xF0);   // leave ID mode
+  delayLoops(2000);
+  REG_IME = ime;
+
+  // The SRAM test comes first: mistaking SRAM for Flash would send erase and
+  // bank commands into the save, mistaking Flash for SRAM only makes the
+  // plain writes fail (a Flash chip ignores them) and the verify catch it.
+  if (r2 == 0x55 && r5 == 0x90) {
+    SRAM8[0x2AAA] = old2;   // the exit command wrote 0x55 / 0xF0 there
+    SRAM8[0x5555] = old5;
+    chipClass = CHIP_SRAM_REPRO;
+  } else if (flashChipSize(m, d)) {
+    flashMfg = m;
+    flashDev = d;
+    chipClass = CHIP_FLASH;
+    if (m == 0xC2) {
+      SRAM8[0x0000] = 0xF0;   // Macronix also wants a plain reset
+      delayLoops(2000);
+    }
+  } else {
+    flashMfg = m;
+    flashDev = d;
+    chipClass = CHIP_FLASH_UNKNOWN;
+  }
+  // Re-read after the exit: SRAM must hold what we put back.
+  if (chipClass == CHIP_SRAM_REPRO &&
+      (SRAM8[0x2AAA] != old2 || SRAM8[0x5555] != old5))
+    chipClass = CHIP_FLASH_UNKNOWN;   // should not happen; do not write
+}
+
+// SRAM on a reproduction cartridge: 32 KiB chips repeat every 32 KiB.
+static int sramReproType(void) {
+  for (u32 i = 0; i < 0x8000; i++)
+    if (SRAM8[i] != SRAM8[0x8000 + i])
+      return SAVE_SRAM_64K;
+  return SAVE_SRAM_32K;
+}
+
+// Waits until the byte at `off` reads `value` (Flash "data polling").
+static bool flashWaitFor(u32 off, u8 value, u32 loops) {
+  for (u32 n = 0; n < loops; n++)
+    if (SRAM8[off] == value)
+      return true;
+  return false;
+}
+
+// Erases one 4 KiB sector of the current bank and checks it is empty.
+static bool flashEraseSector(u32 sector) {
+  for (int tries = 0; tries < 3; tries++) {
+    u32 ime = REG_IME;
+    REG_IME = 0;
+    flashCmd(0x80);
+    SRAM8[0x5555] = 0xAA;
+    SRAM8[0x2AAA] = 0x55;
+    SRAM8[sector] = 0x30;
+    REG_IME = ime;
+    bool ok = flashWaitFor(sector, 0xFF, 3000000);
+    if (ok) {
+      for (u32 i = 0; i < 0x1000; i++)
+        if (SRAM8[sector + i] != 0xFF) {
+          ok = false;
+          break;
+        }
+    }
+    if (ok)
+      return true;
+    flashCmd(0xF0);   // terminate (Sanyo needs this after a timeout)
+    delayLoops(2000);
+  }
+  return false;
+}
+
+static bool flashProgramByte(u32 off, u8 value) {
+  if (value == 0xFF)
+    return true;   // erased bytes are already 0xFF
+  for (int tries = 0; tries < 3; tries++) {
+    u32 ime = REG_IME;
+    REG_IME = 0;
+    flashCmd(0xA0);
+    SRAM8[off] = value;
+    REG_IME = ime;
+    if (flashWaitFor(off, value, 100000))
+      return true;
+    flashCmd(0xF0);
+    delayLoops(2000);
+  }
+  return false;
+}
+
+// Atmel: no erase command; a 128-byte page is erased and written at once.
+static bool atmelWritePage(u32 off, const u8* src) {
+  for (int tries = 0; tries < 3; tries++) {
+    u32 ime = REG_IME;
+    REG_IME = 0;
+    flashCmd(0xA0);
+    for (u32 i = 0; i < 128; i++)
+      SRAM8[off + i] = src[i];
+    REG_IME = ime;
+    if (flashWaitFor(off + 127, src[127], 1000000)) {
+      bool same = true;
+      for (u32 i = 0; i < 128; i++)
+        if (SRAM8[off + i] != src[i]) {
+          same = false;
+          break;
+        }
+      if (same)
+        return true;
+    }
+  }
+  return false;
 }
 
 // ===========================================================================
@@ -251,6 +473,7 @@ static u32 saveSizeOf(int type) {
   switch (type) {
     case SAVE_SRAM_32K: return 0x8000;
     case SAVE_FLASH_64K: return 0x10000;
+    case SAVE_SRAM_64K: return 0x10000;
     case SAVE_FLASH_128K: return 0x20000;
     case SAVE_EEPROM_512: return 0x200;
     case SAVE_EEPROM_8K: return 0x2000;
@@ -264,6 +487,7 @@ static int currentBank = -1;
 static void readChunk(int type, u32 offset, u8* dst, u32 len) {
   switch (type) {
     case SAVE_SRAM_32K:
+    case SAVE_SRAM_64K:
     case SAVE_FLASH_64K:
       for (u32 i = 0; i < len; i++)
         dst[i] = SRAM8[offset + i];
@@ -316,6 +540,102 @@ static u32 readSaveCrc(int type, u32 size) {
 }
 
 // ===========================================================================
+// Writing the save (only after COMMIT, see main)
+// ===========================================================================
+
+static bool canWrite(int type) {
+  switch (type) {
+    case SAVE_SRAM_32K:
+    case SAVE_SRAM_64K:
+    case SAVE_EEPROM_512:
+    case SAVE_EEPROM_8K:
+      return true;
+    case SAVE_FLASH_64K:
+    case SAVE_FLASH_128K:
+      // Only chips we know, and only if the chip size fits the game.
+      return chipClass == CHIP_FLASH &&
+             flashChipSize(flashMfg, flashDev) == saveSizeOf(type);
+  }
+  return false;
+}
+
+static void setProgress(u32 done_, u32 total) {
+  u32 pct = done_ * 100 / total;
+  wState = (u8)(pct > 100 ? 100 : pct);
+}
+
+// Writes `size` bytes from src. Returns a WS_ code.
+static u8 writeSave(int type, const u8* src, u32 size) {
+  switch (type) {
+    case SAVE_SRAM_32K:
+    case SAVE_SRAM_64K:
+      for (u32 i = 0; i < size; i++) {
+        SRAM8[i] = src[i];
+        if ((i & 0xFFF) == 0)
+          setProgress(i, size);
+      }
+      return WS_OK;
+    case SAVE_EEPROM_512:
+    case SAVE_EEPROM_8K: {
+      u32 bits = type == SAVE_EEPROM_512 ? 6 : 14;
+      for (u32 i = 0; i < size; i += 8) {
+        if (!eepromWriteBlock(i >> 3, bits, &src[i]))
+          return WS_PROGRAM;
+        setProgress(i, size);
+      }
+      return WS_OK;
+    }
+    case SAVE_FLASH_64K:
+    case SAVE_FLASH_128K: {
+      bool atmel = flashMfg == 0x1F;
+      for (u32 a = 0; a < size; a += 0x1000) {
+        u32 bank = a >> 16;
+        if (type == SAVE_FLASH_128K && (a & 0xFFFF) == 0)
+          flashBank(bank);
+        u32 off = a & 0xFFFF;
+        if (atmel) {
+          for (u32 p = 0; p < 0x1000; p += 128)
+            if (!atmelWritePage(off + p, &src[a + p]))
+              return WS_PROGRAM;
+        } else {
+          if (!flashEraseSector(off))
+            return WS_ERASE;
+          for (u32 i = 0; i < 0x1000; i++)
+            if (!flashProgramByte(off + i, src[a + i]))
+              return WS_PROGRAM;
+        }
+        setProgress(a, size);
+      }
+      if (type == SAVE_FLASH_128K)
+        flashBank(0);
+      return WS_OK;
+    }
+  }
+  return WS_UNSUPPORTED;
+}
+
+// Reads the save back and compares it with src.
+static bool verifySave(int type, const u8* src, u32 size) {
+  static u8 tmp[256];
+  bool same = true;
+  currentBank = -1;
+  for (u32 off = 0; off < size && same; off += sizeof(tmp)) {
+    u32 len = size - off < sizeof(tmp) ? size - off : sizeof(tmp);
+    readChunk(type, off, tmp, len);
+    for (u32 i = 0; i < len; i++)
+      if (tmp[i] != src[off + i]) {
+        same = false;
+        break;
+      }
+  }
+  if (type == SAVE_FLASH_128K) {
+    flashBank(0);
+    currentBank = 0;
+  }
+  return same;
+}
+
+// ===========================================================================
 // Serial (Multi-Play slave)
 // ===========================================================================
 
@@ -336,6 +656,36 @@ static void serialIsr(void) {
   } else if (req == CMD_DONE) {
     done = true;
     R_SIOMLT_SEND = RPL_DONE;
+  } else if ((req & 0xC000) == CMD_WDATA) {
+    // One byte of the new save. The tag proves no transfer got lost.
+    u32 tag = (req >> 8) & 0x3F;
+    u32 addr = wPage * PAGE_SIZE + wPos;
+    if (wStarted && tag == (wPos & 0x3F) && wPos < PAGE_SIZE && addr < SAVE_MAX &&
+        wState == WS_IDLE && !commitRequested) {
+      served[INFO_SIZE + addr] = (u8)req;
+      wPos++;
+      R_SIOMLT_SEND = req;   // echo
+    } else {
+      R_SIOMLT_SEND = RPL_WERR;
+    }
+  } else if ((req & 0xFFE0) == CMD_WPAGE) {
+    if (wState == WS_IDLE && !commitRequested) {
+      wPage = req & 0x1F;
+      wPos = 0;
+      wStarted = true;
+    }
+    R_SIOMLT_SEND = req;
+  } else if (req >= CMD_WCRC && req < CMD_WCRC + 0x400) {
+    u32 k = (req >> 8) & 3;
+    if (!commitRequested)
+      wCrc = (wCrc & ~(0xFFu << (8 * k))) | ((u32)(req & 0xFF) << (8 * k));
+    R_SIOMLT_SEND = req;
+  } else if (req == CMD_COMMIT) {
+    if (wStarted)
+      commitRequested = true;
+    R_SIOMLT_SEND = (u16)(RPL_STATUS | wState);
+  } else if (req == CMD_STATUS) {
+    R_SIOMLT_SEND = (u16)(RPL_STATUS | wState);
   } else {
     R_SIOMLT_SEND = RPL_IDLE;
   }
@@ -348,6 +698,7 @@ static const char* typeName(int type) {
     case SAVE_FLASH_128K: return "Flash 128 KB";
     case SAVE_EEPROM_512: return "EEPROM 512 B";
     case SAVE_EEPROM_8K: return "EEPROM 8 KB";
+    case SAVE_SRAM_64K: return "SRAM 64 KB";
   }
   return "none found";
 }
@@ -362,7 +713,7 @@ int main(void) {
   tte_init_se_default(0, BG_CBB(0) | BG_SBB(31));
   tte_erase_screen();
   tte_set_pos(0, 0);
-  tte_write("Save Dumper v0.4.1 payload\n(read only)\n\n");
+  tte_write("Save Dumper v0.5.0 payload\n\n");
 
   // Answer the Pocket right away ("busy"), so it knows the GBA is alive.
   R_RCNT = 0;
@@ -413,7 +764,7 @@ int main(void) {
       VBlankIntrWait();
     tte_erase_screen();
     tte_set_pos(0, 0);
-    tte_write("Save Dumper v0.4.1 payload\n(read only)\n\n");
+    tte_write("Save Dumper v0.5.0 payload\n\n");
   }
 
   R_WAITCNT = 0x4317;   // the usual game setting: faster ROM reads
@@ -447,12 +798,25 @@ int main(void) {
   int type = detectSaveType(rsize, &info[40]);
   if (type == SAVE_EEPROM_8K)
     type = (int)eepromSizeTest();
+  if (type == SAVE_FLASH_64K || type == SAVE_FLASH_128K) {
+    flashProbe();   // before any bank switch, see the top of this file
+    if (chipClass == CHIP_SRAM_REPRO)
+      type = sramReproType();
+  }
+  info[56] = flashMfg;
+  info[57] = flashDev;
+  info[58] = (u8)chipClass;
+  info[59] = canWrite(type) ? 1 : 0;
   u32 size = saveSizeOf(type);
   info[4] = (u8)type;
   put32(&info[8], size);
 
   tte_write("Save: ");
   tte_write(typeName(type));
+  if (chipClass == CHIP_SRAM_REPRO)
+    tte_write("\n(reproduction cartridge:\n SRAM instead of Flash)");
+  else if (chipClass == CHIP_FLASH_UNKNOWN)
+    tte_write("\n(unknown Flash chip)");
   tte_write("\n");
 
   u32 crc = 0;
@@ -483,7 +847,20 @@ int main(void) {
       tte_write("Connected. Sending...\n");
       helloShown = true;
     }
-    if (helloShown && !done) {
+    if (wStarted && !commitRequested) {
+      u32 pct = (wPage * PAGE_SIZE + wPos) * 100 / (size ? size : 1);
+      if (pct > 100)
+        pct = 100;
+      if (pct + 1000 != lastShown) {
+        tte_set_pos(0, 8 * 15);
+        tte_write("Receiving new save: ");
+        char p[4] = {(char)('0' + (pct / 100) % 10), (char)('0' + (pct / 10) % 10),
+                     (char)('0' + pct % 10), '\0'};
+        tte_write(p);
+        tte_write("%");
+        lastShown = pct + 1000;
+      }
+    } else if (helloShown && !done && !wStarted) {
       u32 pct = (lastRequest + 1) * 100 / servedSize;
       if (pct > 100)
         pct = 100;
@@ -496,6 +873,46 @@ int main(void) {
         tte_write("%");
         lastShown = pct;
       }
+    }
+    if (commitRequested && wState == WS_IDLE) {
+      // The host confirmed: the user pressed the write keys on the Pocket.
+      u32 crc = ~crcUpdate(0xFFFFFFFF, &served[INFO_SIZE], size);
+      tte_erase_screen();
+      tte_set_pos(0, 0);
+      tte_write("Save Dumper v0.5.0 payload\n\nGame: ");
+      tte_write(title);
+      tte_write("\nSave: ");
+      tte_write(typeName(type));
+      char hex[9];
+      hex32(hex, crc);
+      tte_write("\n\nNew save CRC32: ");
+      tte_write(hex);
+      if (!size || !canWrite(type)) {
+        wState = WS_UNSUPPORTED;
+        tte_write("\n\nThis save memory cannot\nbe written. Nothing changed.");
+      } else if (crc != wCrc) {
+        wState = WS_CRC;
+        tte_write("\n\nCRC does not match what the\nPocket sent. Nothing changed.");
+      } else {
+        wState = 0;
+        tte_write("\n\nWRITING - do not switch off\nand do not touch the\ncartridge!\n");
+        u8 r = writeSave(type, &served[INFO_SIZE], size);
+        if (r == WS_OK) {
+          tte_write("Checking...\n");
+          wState = 100;
+          r = verifySave(type, &served[INFO_SIZE], size) ? WS_OK : WS_VERIFY;
+        }
+        wState = r;
+        tte_write(r == WS_OK ? "\nWritten and checked: OK.\n"
+                  : r == WS_ERASE ? "\nERASE FAILED!\n"
+                  : r == WS_PROGRAM ? "\nWRITE FAILED!\n"
+                  : "\nCHECK FAILED: the save on\nthe cartridge is different!\n");
+      }
+      tte_write("\nSee the Pocket for details.");
+    }
+    if (done && commitRequested) {
+      while (true)
+        VBlankIntrWait();
     }
     if (done) {
       tte_set_pos(0, 8 * 14);

@@ -20,6 +20,14 @@
 //                             cartridge (mGBA type: 1 SRAM, 2 FLASH512,
 //                             3 FLASH1M, 4 EEPROM 8K, 5 EEPROM512) and its content
 //   EXPECT_STATUS=<n>         save mode: status the host must report (default 1)
+//   WRITE_MODE=1              save mode, write a save TO the cartridge:
+//     HOST_SAV=<file>         128 KiB: the host's .sav before the run (the save to write)
+//     HOST_UI=<hex>           address of the host's `uiStage` (arm-none-eabi-nm)
+//     CONFIRM=A|B             on the confirmation screen: SELECT+A (write) or B
+//     EXPECT_CART=<file>      the cartridge save after the run must be this
+//     EXPECT_HOST=<file>      the host's .sav must start with this (the backup)
+//     EXPECT_WS=<hex>         write state in the meta block (F1 = OK), if any
+//     EXPECT_UI=<n>           final screen: 2 = write result, 3 = stopped (default 2)
 // Exit code: 0 = CRC OK and payload image identical, 1 = failed, 2 = usage.
 // In SAVE_MODE: 0 = the host's .sav holds exactly SLAVE_SAVE.
 //
@@ -65,6 +73,11 @@ static volatile int hostFrameAtStatus = 0;
 static int saveMode = 0;
 static uint8_t* expectedSave = NULL;
 static long expectedSize = 0;
+static int writeMode = 0;
+static uint32_t hostUiAddr = 0;
+static int confirmB = 0;
+static volatile int uiFinal = 0;
+static int confirmFrame = 0;
 
 static uint8_t* hostFlash(void) {
 	struct GBA* gba = players[0].core->board;
@@ -120,7 +133,36 @@ static void hostFrame(struct mCoreThread* t) {
 	if (f == pressA - 10) {
 		savePng(p, "host_start.png");
 	}
-	p->core->setKeys(p->core, (f >= pressA && f < pressA + 4) ? 1 : 0);   // A
+	if (writeMode) {
+		// R in the menu, A on the "save to write" screen, then on the
+		// confirmation screen SELECT + A (or B).
+		uint32_t keys = 0;
+		int ui = p->core->rawRead8(p->core, hostUiAddr, -1);
+		if (f >= pressA && f < pressA + 4) {
+			keys = 1 << 8;   // R
+		} else if (ui == 4 && f % 20 < 4) {
+			keys = 1;        // A on the "save to write" screen
+		}
+		if (ui == 1 && !confirmFrame) {
+			confirmFrame = f;
+			savePng(p, "host_confirm.png");
+		}
+		if (confirmFrame && f >= confirmFrame + 10 && f < confirmFrame + 40) {
+			if (confirmB) {
+				keys = (f >= confirmFrame + 20 && f < confirmFrame + 24) ? 2 : 0;   // B
+			} else {
+				keys = 4 | ((f >= confirmFrame + 20 && f < confirmFrame + 24) ? 1 : 0);   // SELECT (+A)
+			}
+		}
+		p->core->setKeys(p->core, keys);
+		if ((ui == 2 || ui == 3) && !uiFinal) {
+			uiFinal = ui;
+			hostStatus = 1;
+			hostFrameAtStatus = f;
+		}
+	} else {
+		p->core->setKeys(p->core, (f >= pressA && f < pressA + 4) ? 1 : 0);   // A
+	}
 	if (f % 600 == 0) {
 		char name[64];
 		snprintf(name, sizeof(name), "host_%03ds.png", f / 60);
@@ -128,7 +170,7 @@ static void hostFrame(struct mCoreThread* t) {
 	}
 	char magic[4];
 	int status = 0;
-	if (saveMode) {
+	if (saveMode && !writeMode) {
 		if (f % 30 == 0) {
 			status = saveModeStatus();
 		}
@@ -220,6 +262,12 @@ int main(int argc, char** argv) {
 		return 2;
 	}
 	saveMode = getenv("SAVE_MODE") && atoi(getenv("SAVE_MODE"));
+	writeMode = getenv("WRITE_MODE") && atoi(getenv("WRITE_MODE"));
+	if (writeMode) {
+		saveMode = 1;
+		hostUiAddr = envHex("HOST_UI");
+		confirmB = getenv("CONFIRM") && getenv("CONFIRM")[0] == 'B';
+	}
 	if (saveMode) {
 		// The Pocket core gives the save dumper 128 KiB Flash (FLASH1M_V103 tag)
 		GBASavedataForceType(&((struct GBA*) players[0].core->board)->memory.savedata, GBA_SAVEDATA_FLASH1M);
@@ -244,6 +292,14 @@ int main(int argc, char** argv) {
 			return 2;
 		}
 		vf->close(vf);
+		if (writeMode) {
+			struct VFile* hv = VFileOpen(getenv("HOST_SAV"), O_RDONLY);
+			if (!hv || !GBASavedataLoad(&((struct GBA*) players[0].core->board)->memory.savedata, hv)) {
+				fprintf(stderr, "could not load HOST_SAV\n");
+				return 2;
+			}
+			hv->close(hv);
+		}
 	}
 	players[0].thread.frameCallback = hostFrame;
 	players[1].thread.frameCallback = slaveFrame;
@@ -280,6 +336,44 @@ int main(int argc, char** argv) {
 			       d[0x10008] | d[0x10009] << 8 | d[0x1000A] << 16);
 		} else {
 			printf("(128 KiB save: no meta block / log in the host's .sav)\n");
+		}
+		if (writeMode) {
+			mCoreThreadInterrupt(&players[1].thread);
+			struct GBASavedata* sd = &((struct GBA*) players[1].core->board)->memory.savedata;
+			snprintf(path, sizeof(path), "%s/cart.sav", outdir);
+			FILE* cf = fopen(path, "wb");
+			fwrite(sd->data, 1, GBASavedataSize(sd), cf);
+			fclose(cf);
+			bool pass = true;
+			const char* names[2] = { "EXPECT_CART", "EXPECT_HOST" };
+			for (int k = 0; k < 2; k++) {
+				const char* file = getenv(names[k]);
+				if (!file) {
+					continue;
+				}
+				FILE* xf = fopen(file, "rb");
+				static uint8_t want[0x20000];
+				long n = xf ? (long) fread(want, 1, sizeof(want), xf) : 0;
+				if (xf) {
+					fclose(xf);
+				}
+				const uint8_t* have = k == 0 ? sd->data : d;
+				bool same = n > 0 && (k == 1 || (long) GBASavedataSize(sd) >= n) && memcmp(have, want, n) == 0;
+				printf("%s (%ld bytes): %s\n", names[k], n, same ? "MATCH" : "DIFFERENT");
+				pass = pass && same;
+			}
+			int expectUi = getenv("EXPECT_UI") ? atoi(getenv("EXPECT_UI")) : 2;
+			printf("final screen: %d (2 = write result, 3 = stopped), expected %d\n", uiFinal, expectUi);
+			pass = pass && uiFinal == expectUi;
+			if (getenv("EXPECT_WS")) {
+				int ws = memcmp(&d[0x10000], "PGSD", 4) == 0 ? d[0x10006] : -1;
+				int want = (int) envHex("EXPECT_WS");
+				printf("meta write state: 0x%02X, expected 0x%02X\n", ws & 0xFF, want);
+				pass = pass && ws == want;
+			}
+			printf("RESULT: %s\n", pass ? "PASS" : "FAIL");
+			fflush(stdout);
+			_exit(pass ? 0 : 1);
 		}
 		bool same = memcmp(d, expectedSave, expectedSize) == 0;
 		printf("host .sav first %ld bytes %s the cartridge save\n", expectedSize, same ? "MATCH" : "DO NOT MATCH");

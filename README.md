@@ -49,7 +49,9 @@ switching a GBA SP into GBC mode. The result is shown on the GBA SP screen. Deta
 A second ROM, `pocket-gba-save-dumper.gba`, backs up the **save of a game
 cartridge** inserted in the real GBA, over the same cable. It supports SRAM,
 Flash 64 KiB, **Flash 128 KiB** (e.g. Pokémon Emerald, which the Pocket's
-cartridge tools cannot back up) and EEPROM. It never writes to the cartridge.
+cartridge tools cannot back up) and EEPROM. Backing up never changes the
+cartridge. Since v0.5.0 it can also write a save back (see below,
+experimental).
 
 1. Insert the game into the GBA (switched off). Connect the cable as below.
 2. Start `pocket-gba-save-dumper` on the Pocket and press **A**.
@@ -81,6 +83,37 @@ Tested in the mGBA link test with all save types, and on a real **GBA SP**
 
 SRAM and Flash 64 KiB are only emulator tested so far.
 Details: [docs/SAVE-DUMPER.md](docs/SAVE-DUMPER.md)
+
+### Writing a save to the cartridge (v0.5.0, experimental)
+
+> **Only tested in the emulator so far.** Keep a copy of every save you care
+> about before you try it on a real cartridge.
+
+The save dumper can also put a save **onto** a cartridge, for example a save
+from the Pocket's own GBA core. It works like a swap: the save in
+`pocket-gba-save-dumper.sav` goes onto the cartridge, and the cartridge's old
+save ends up in that file.
+
+1. On the PC, prepare the file (the original save is not changed):
+   ```powershell
+   .\tools\prepare-write.ps1 -SavPath ".\My Game.sav" -OutPath "<SD>\Saves\gba\common\pocket-gba-save-dumper.sav" -Force
+   ```
+   (Copy away any backup that is still in that file first.)
+2. Start `pocket-gba-save-dumper`, press **R**, then **A**. Start the GBA with
+   **START + SELECT** as for a backup.
+3. The GBA first **reads the old save** (the backup). The Pocket then shows
+   both CRC32 values. **Hold SELECT and press A** to write, or **B** to cancel
+   (nothing changes).
+4. The Pocket stores the backup, the GBA writes the new save and reads it
+   back to check it. Then quit the core. Running the write again puts the old
+   save back.
+
+Supports SRAM, EEPROM, Flash 64 KiB and 128 KiB (the known chips from
+Macronix, Sanyo, Panasonic, SST and Atmel). It recognises **reproduction
+cartridges** that have SRAM instead of Flash, and does not send Flash
+commands to them. (v0.4.x changed 3 bytes of the save on such a cartridge
+while reading; fixed in v0.5.0.) A 128 KiB save does not fit a repro with
+64 KiB SRAM; the tool refuses it.
 
 ## Why
 

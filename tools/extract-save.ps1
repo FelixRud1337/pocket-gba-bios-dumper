@@ -48,7 +48,8 @@ function Get-Crc32([byte[]]$data, [int]$length) {
   return [uint32]($crc -bxor $all)
 }
 
-$typeNames = @{ 0 = 'none'; 1 = 'SRAM 32 KB'; 2 = 'Flash 64 KB'; 3 = 'Flash 128 KB'; 4 = 'EEPROM 512 B'; 5 = 'EEPROM 8 KB' }
+$typeNames = @{ 0 = 'none'; 1 = 'SRAM 32 KB'; 2 = 'Flash 64 KB'; 3 = 'Flash 128 KB'; 4 = 'EEPROM 512 B'; 5 = 'EEPROM 8 KB'; 6 = 'SRAM 64 KB (reproduction cartridge)' }
+$writeNames = @{ 0xF1 = 'written and checked: OK'; 0xF2 = 'refused (data did not arrive intact), cartridge unchanged'; 0xF3 = 'Flash erase FAILED'; 0xF4 = 'write FAILED'; 0xF5 = 'check FAILED: cartridge save differs'; 0xF6 = 'save memory not writable, cartridge unchanged'; 0xFF = 'no answer from the GBA during the write' }
 $statusNames = @{ 1 = 'OK'; 2 = 'CRC mismatch'; 3 = 'the GBA read different data twice (contacts?)'; 4 = 'no save memory found'; 5 = 'failed (see log)' }
 
 $bytes = [IO.File]::ReadAllBytes((Resolve-Path $SavPath))
@@ -68,6 +69,12 @@ if ($magic -eq 'PGSD') {
   "Save:   $($typeNames[[int]$type]), $size bytes"
   "Result: $status = $($statusNames[[int]$status])"
   if ($status -eq 1 -or $status -eq 2) { "CRC32:  GBA {0:X8}, Pocket {1:X8}" -f $crcGba, $crcPocket }
+  $writeState = $bytes[$MetaOffset + 6]
+  if ($writeState -ne 0) {
+    $written = [BitConverter]::ToUInt32($bytes, $MetaOffset + 20)
+    "Write:  $($writeNames[[int]$writeState]) (new save CRC32 {0:X8})" -f $written
+    "        This file holds the cartridge's OLD save (the backup taken before writing)."
+  }
 
   if ($ShowLog -or $status -ne 1) {
     $len = 0
