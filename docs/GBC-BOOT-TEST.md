@@ -1,8 +1,10 @@
 # GBC boot ROM test (research experiment)
 
-**Status: experimental.** This is a research tool, not a dumper. The most
-likely result is "nothing visible". A result like that is still useful,
-because almost nothing is published about the register it tests.
+**Status: done, result negative.** This is a research tool, not a dumper.
+On a real GBA SP, none of the tested settings of bits 1 and 2 (with bit 3
+set) made the GBC boot ROM visible. See [Results](#results). A result like
+that is still useful, because almost nothing is published about this
+register.
 
 ## The question
 
@@ -96,7 +98,32 @@ A non-zero count for any setting would be new information.
 | 0.1.2 | cable ends swapped after multiboot: only `FF` | SI free now, but nothing arrives. |
 | 0.1.3 | one beep, then nothing | **The GB program runs in GBC mode.** It waited forever for the Pocket's clock. |
 | 0.1.4 | GB program as master: beeps every 5 s, Pocket got 0 bytes | The Pocket's GBA core neither sends nor receives the Normal-mode clock. Only Multi-Play works. |
-| 0.2.0 | result on the GBA SP screen, no link needed after the multiboot | (pending) |
+| 0.2.0 | result on the GBA SP screen, no link needed after the multiboot | Works. See [Results](#results). |
+
+## Results
+
+GBA SP (AGS-001), no cartridge, v0.2.0, 2026-12-02. Every run beeped once and
+showed the screen below.
+
+| Bits b3 b2 b1 | Register value | Non-zero bytes in `0x0000-0x08FF` | Sum | `FF4D FF50 FF6C FF70` | Start registers A F B C D E H L SP |
+|---|---|---|---|---|---|
+| `100` (baseline) | `0x0D000028` | 0 | `0000` | `7E FE FE F8` | `42 40 89 10 4E 6C 50 2A 8800` |
+| `101` | `0x0D00002A` | 0 | `0000` | `7E FE FE F8` | `00 40 81 10 4A 48 10 08 0000` |
+| `110` | `0x0D00002C` | 0 | `0000` | `7E FE FE F8` | `00 40 81 10 4A 48 10 08 0000` |
+| `111` | `0x0D00002E` | 0 | `0000` | `7E FE FE F8` | `00 40 81 10 4A 08 10 08 0000` |
+
+- With bit 3 set, bits 1 and 2 change nothing visible: the boot ROM area
+  reads `00` (empty cartridge bus) and the I/O values are identical.
+- A is never `0x11` (the value after a real CGB boot ROM run): the boot ROM was
+  skipped every time.
+- The start registers differ between the first run and the others. They are
+  probably left-over values, not an effect of the bits (not verified).
+- Settings `0xx` (bit 3 clear) were not run: the real boot ROM starts, finds
+  no cartridge logo and stops before the test program can run, so nothing
+  can be read with them.
+
+**Conclusion:** this register does not give software access to the GBC boot
+ROM on a GBA SP, at least not with bits 1-3.
 
 ## Tested so far
 
