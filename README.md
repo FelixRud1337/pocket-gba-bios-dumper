@@ -36,6 +36,14 @@ It can also back up the **save of a game cartridge** (SRAM, Flash 64/128 KiB, EE
 > **Test mode:** press **L** instead of A on the start screen to skip multiboot.
 > Use this in an emulator: load `payload_mb.gba` directly as player 2.
 
+## Experimental: GBC boot ROM test (research)
+
+`pocket-gbc-boot-test.gba` is a research experiment, not a dumper. It tests
+whether undocumented bits of the GBA register `0x04000800` (believed to be the
+test pins of the built-in GBC CPU) can leave the GBC boot ROM visible after
+switching a GBA SP into GBC mode. Not yet run on real hardware. Details:
+[docs/GBC-BOOT-TEST.md](docs/GBC-BOOT-TEST.md).
+
 ## New: save dumper (v0.4.1, tested on real hardware)
 
 A second ROM, `pocket-gba-save-dumper.gba`, backs up the **save of a game

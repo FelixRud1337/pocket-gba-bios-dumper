@@ -6,6 +6,7 @@ build/
 *.o
 host/data/payload.bin
 save-host/data/payload.bin
+gbc-test/host/data/payload.bin
 
 # NEVER commit Nintendo code or save files
 gba_bios.bin
@@ -15,3 +16,7 @@ gba_bios.bin
 # mGBA link test
 test/mgba-link/work/
 test/mgba-link/receiver/build_save*/
+
+# GBC boot ROM test: PC simulation output, extracted results
+gbc-test/test/work/
+gbc-test-results/
