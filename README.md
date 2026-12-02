@@ -86,7 +86,8 @@ Details: [docs/SAVE-DUMPER.md](docs/SAVE-DUMPER.md)
 
 ### Writing a save to the cartridge (v0.5.0, experimental)
 
-> **Only tested in the emulator so far.** Keep a copy of every save you care
+> **Tested on real hardware with one cartridge so far** (EEPROM 512 B, see
+> below). Keep a copy of every save you care
 > about before you try it on a real cartridge.
 
 The save dumper can also put a save **onto** a cartridge, for example a save
@@ -114,6 +115,12 @@ cartridges** that have SRAM instead of Flash, and does not send Flash
 commands to them. (v0.4.x changed 3 bytes of the save on such a cartridge
 while reading; fixed in v0.5.0.) A 128 KiB save does not fit a repro with
 64 KiB SRAM; the tool refuses it.
+
+First real test (2026-12-02, GBA SP): **Rayman Raving Rabbids, EEPROM 512 B.**
+The backup (CRC `326E684E`) was written back over a newer save (`2F042FB8`):
+0 retries, written in under half a second, read back and checked OK, and the
+game showed the old save again. Flash, SRAM and EEPROM 8 KiB writing are
+still emulator tested only.
 
 ## Why
 

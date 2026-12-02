@@ -57,7 +57,8 @@ $size = $save.Length
 "Save file: $SavPath ($size bytes)"
 
 # Some emulators add 16 bytes of clock data (RTC) at the end. Drop them.
-if (@(0x200 + 16, 0x2000 + 16, 0x8000 + 16, 0x10000 + 16, 0x20000 + 16) -contains $size) {
+# (In PowerShell the comma binds tighter than +, so every sum needs brackets.)
+if (@((0x200 + 16), (0x2000 + 16), (0x8000 + 16), (0x10000 + 16), (0x20000 + 16)) -contains $size) {
   $size -= 16
   Write-Warning "The last 16 bytes (emulator clock data) are left out."
 }
