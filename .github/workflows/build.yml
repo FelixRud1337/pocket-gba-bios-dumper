@@ -23,7 +23,6 @@ jobs:
             host/pocket-gba-bios-dumper.gba
             save-host/pocket-gba-save-dumper.gba
             gbc-test/host/pocket-gbc-boot-test.gba
-            tools/gbc-test-report.ps1
             docs/GBC-BOOT-TEST.md
             tools/extract-save.ps1
             docs/SAVE-DUMPER.md
@@ -39,5 +38,5 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: GBC boot ROM test - simulate the Game Boy program
+      - name: GBC boot ROM test - simulate the Game Boy program (screen output)
         run: sh gbc-test/test/run-sim-test.sh

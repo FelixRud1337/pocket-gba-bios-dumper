@@ -41,7 +41,7 @@ It can also back up the **save of a game cartridge** (SRAM, Flash 64/128 KiB, EE
 `pocket-gbc-boot-test.gba` is a research experiment, not a dumper. It tests
 whether undocumented bits of the GBA register `0x04000800` (believed to be the
 test pins of the built-in GBC CPU) can leave the GBC boot ROM visible after
-switching a GBA SP into GBC mode. Not yet run on real hardware. Details:
+switching a GBA SP into GBC mode. The result is shown on the GBA SP screen. Details:
 [docs/GBC-BOOT-TEST.md](docs/GBC-BOOT-TEST.md).
 
 ## New: save dumper (v0.4.1, tested on real hardware)

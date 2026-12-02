@@ -1,12 +1,13 @@
 // GBC boot ROM test, GBA side (sent to a GBA / GBA SP by multiboot).
 //
-// 1. Shows which test-bit combination this run uses.
+// 1. Shows which test-bit combination this run uses and waits for A.
 // 2. Writes the small Game Boy program (gbc_prog.h) into IWRAM. After the
 //    switch, IWRAM is the GBC's VRAM, and with no cartridge the GB CPU slides
 //    through the empty cartridge area (all 0x00 = NOP) into VRAM at 0x8000
 //    (gbdev wiki, "Gameboy and Gameboy Color special modes and features").
 // 3. Writes 0x0D000020 | (bits << 1) to the undocumented register 0x04000800
-//    and switches to GBC mode (switch.s).
+//    and switches to GBC mode (switch.s). The GB program shows its result
+//    on this GBA's screen.
 //
 // See docs/GBC-BOOT-TEST.md.
 
@@ -55,15 +56,7 @@ int main(void) {
   tte_write("\n0x04000800 = 0x");
   hex(buf, value, 8);
   tte_write(buf);
-  // The Pocket can only receive in Normal mode when its SI line is not tied
-  // to ground. The small purple plug of the GBA link cable grounds SI (that
-  // is how Multi-Play finds the master), so after the multiboot the cable
-  // ends are swapped: purple plug into this GBA, grey plug into the Pocket.
-  tte_write("\n\nNOW SWAP THE CABLE ENDS:\n"
-            " purple plug -> this GBA SP\n"
-            " grey plug   -> the Pocket\n\n"
-            "Then press A on this GBA SP.\n"
-            "The Pocket shows the result.\n\n"
+  tte_write("\n\nPress A on this GBA SP to\nswitch. It beeps once, then\nshows the result as numbers.\n\n"
             "Afterwards switch this GBA\noff and on again.");
   while (1) {
     VBlankIntrWait();
@@ -98,6 +91,20 @@ int main(void) {
     u32 b = (k == GBC_PROG_VARIANT_OFFSET) ? variant : gbc_prog[k];
     iwram[k] = b | (b << 24);
   }
+  // The rest of the 16 KiB that becomes VRAM is cleared: blank tiles, an
+  // empty tile map (tile 0 = blank tile at GB 0x9000) and attribute map.
+  for (u32 k = GBC_PROG_SIZE; k < 0x1000; k++)
+    iwram[k] = 0;
+
+  // Picture position, as the BIOS prepares it before its own switch: BG2,
+  // 256x256, identity scaling, the 160x144 GBC picture centred.
+  REG_BG2CNT = 0x4180;
+  REG_BG2PA = 0x100;
+  REG_BG2PB = 0;
+  REG_BG2PC = 0;
+  REG_BG2PD = 0x100;
+  REG_BG2X = -40 << 8;
+  REG_BG2Y = -8 << 8;
 
   // Switch routine into upper IWRAM and run it there (ARM state).
   u32 len = (u32)(gbc_switch_code_end - gbc_switch_code);

@@ -1,18 +1,12 @@
 #!/bin/sh
-# PC test of the GBC boot ROM test: simulates the Game Boy program sending
-# with its own serial clock and checks the frames a Pocket would receive.
-# Needs python3 and a C compiler (gcc/cc). Run from anywhere.
+# PC test of the GBC boot ROM test: runs the Game Boy program in a minimal
+# SM83 interpreter and checks what it writes to the screen. Needs python3.
 set -e
 here="$(cd "$(dirname "$0")" && pwd)"
-work="$here/work"
-mkdir -p "$work"
-cc -O2 -Wall -o "$work/test_frame" "$here/test_frame.c"
 fail=0
 for scenario in empty visible lcd_on; do
-  for seed in 1 2; do
-    python3 -I "$here/sm83_sim.py" "$here/../common/gbc_prog.h" \
-      "$work/stream.bin" "$seed" "$scenario"
-    "$work/test_frame" "$work/stream.bin" "$work/stream.bin.expect" "$scenario" || fail=1
+  for seed in 1 2 3 4; do
+    python3 -I "$here/sm83_sim.py" "$here/../common/gbc_prog.h" "$seed" "$scenario" || fail=1
   done
 done
 if [ "$fail" = 0 ]; then echo "ALL PASSED"; else echo "FAILED"; exit 1; fi
