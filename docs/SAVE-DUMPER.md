@@ -285,7 +285,15 @@ a wrong echo is sent again from its start. One byte per transfer, so sending
   showed the old save again, and the `.sav` held `2F042FB8` with write state
   `F1`. `prepare-write.ps1` made a byte-identical file to the test harness
   (after a fix: the size list for emulator clock data failed in Windows
-  PowerShell). Flash, SRAM and EEPROM 8 KiB writing: not yet on hardware.
+  PowerShell).
+- Writing on real hardware, 2026-12-03: NES Classic Zelda, EEPROM 8 KiB.
+  Backup `64EBBCB6` (same as the CartTools dump) written over `D663A49D`
+  (a new player file): result `F1`, the new player file was gone in the game.
+- Writing on real hardware, 2026-12-03: Pokémon Emerald, Flash 128 KiB.
+  Backup `AFB8B2FF` written over `FED7E82A` (saved a few steps later):
+  both banks written (bank switch on real Flash), read back, result OK
+  (whole run including the backup read: under 3 minutes), the game showed the old play time again, and the `.sav`
+  held `FED7E82A`. SRAM and Flash 64 KiB writing: not yet on hardware.
 - Real hardware (GBA SP, AGB-005): EEPROM 512 B (Rayman Raving Rabbids) and
   EEPROM 8 KiB (NES Classic Zelda, byte-identical to the CartTools dump),
   both 0 retries. Flash 128 KiB (Pokémon Emerald): CRC `AFB8B2FF`
