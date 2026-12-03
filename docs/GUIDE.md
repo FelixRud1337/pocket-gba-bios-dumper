@@ -112,8 +112,8 @@ SRAM and Flash 64 KB are only tested in the emulator so far.
 
 ## Part 3: Put a save onto a cartridge (experimental)
 
-> **New in v0.5.0, tested on real hardware with one cartridge so far** (Rayman,
-> EEPROM 512 B). Use a cartridge
+> **New in v0.5.0, tested on real hardware with three cartridges so far**
+> (EEPROM 512 B, EEPROM 8 KiB, Flash 128 KiB; SRAM and Flash 64 KiB not yet). Use a cartridge
 > whose save you don't mind losing for your first try, and keep a copy of
 > every save you care about.
 
