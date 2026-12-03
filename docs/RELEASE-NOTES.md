@@ -1,17 +1,32 @@
-Dump the BIOS of **your own** Game Boy Advance and back up **cartridge saves**,
-using only an **Analogue Pocket** and a **GBA link cable**. No flash cart, no
+Dump the BIOS of **your own** Game Boy Advance, back up **cartridge saves** and
+**write saves back** to a cartridge, using only an **Analogue Pocket** and a **GBA link cable**. No flash cart, no
 PC adapter, no GameCube.
 
 Step-by-step guide with photos: `docs/GUIDE.md` in the zip.
+
+## New in v0.5.0: write a save to a cartridge
+
+Start the save dumper and press **R**. It writes a `.sav` from the SD card to
+the cartridge in the GBA (prepare the file with `tools/prepare-write.ps1`).
+Safety first:
+
+- The cartridge's **old save is read and stored first**, before anything is written.
+- The Pocket shows both CRC32 values. You must **hold SELECT and press A** to write; **B** cancels and nothing changes.
+- After writing, the GBA reads the save back and checks it.
+- Running the write again puts the old save back (undo).
+
+Also fixed: reading a reproduction cartridge with SRAM no longer sends Flash
+bank switch commands to it.
 
 ## What's in the zip
 
 | File | What it does |
 |---|---|
 | `pocket-gba-bios-dumper.gba` (v0.3.1) | Reads the BIOS of the GBA connected by cable |
-| `pocket-gba-save-dumper.gba` (v0.4.1) | Reads the save of a cartridge inserted in that GBA (read only) |
+| `pocket-gba-save-dumper.gba` (v0.5.0) | Reads the save of a cartridge inserted in that GBA, and (press R) writes a save to it |
 | `tools/verify-dump.ps1` | Extracts `gba_bios.bin` and checks its MD5 |
 | `tools/extract-save.ps1` | Extracts the game's `.sav` and checks its CRC32 |
+| `tools/prepare-write.ps1` | Prepares a `.sav` for writing to a cartridge |
 | `tools/read-log.ps1` | Shows the BIOS dumper's diagnostic log |
 
 Copy both `.gba` files to `Assets/gba/common/` on the SD card and start them
@@ -24,7 +39,16 @@ with the openFPGA **Spiritualized GBA** core. Step by step: `docs/GUIDE.md`.
 - **EEPROM 8 KiB** (NES Classic: Zelda): CRC OK, byte-identical to a CartTools dump.
 - **Flash 128 KiB** (Pokémon Emerald): CRC OK, about 1 minute. The Pocket's cartridge tools can't back up this save type.
 
-SRAM and Flash 64 KiB are tested in the emulator only. Reports welcome.
+**Writing** (each time an earlier backup was written over a changed save and checked):
+
+- **EEPROM 512 B** (Rayman Raving Rabbids): OK.
+- **EEPROM 8 KiB** (NES Classic: Zelda): OK, the game shows the restored save.
+- **Flash 128 KiB** (Pokémon Emerald): OK, play time back as before.
+
+SRAM and Flash 64 KiB (reading and writing) are tested in the emulator only.
+**Reproduction cartridges are untested.** One with real 128 KiB Flash should
+work. Many use 64 KiB SRAM with a patched game instead: then a 128 KiB save is
+refused and nothing is written. Reports welcome!
 
 ## Legal
 
