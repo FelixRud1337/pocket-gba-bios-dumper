@@ -1,13 +1,25 @@
 # Step-by-step guide
 
 This guide shows, step by step, how to use an **Analogue Pocket** and a
-**GBA link cable** to
-
-1. back up the **BIOS** of your own Game Boy Advance, and
-2. back up the **save** of a GBA cartridge (including 128 KB Flash saves like
-   Pokémon Emerald).
+**GBA link cable** to back up the **BIOS** of your own Game Boy Advance, and to
+back up a GBA cartridge's **save** or put a save **onto** a cartridge
+(including 128 KB Flash saves like Pokémon Emerald).
 
 You don't need a PC link adapter, a flash cart or a GameCube.
+
+## Which part do I need?
+
+The download has **two programs**. Each one does its own job and keeps its own
+file on the SD card, so they never overwrite each other.
+
+| I want to… | Program on the Pocket | Cartridge in the GBA? | Go to |
+|---|---|---|---|
+| get the BIOS of my GBA (usually once) | `pocket-gba-bios-dumper` | **no** | [Part 1](#part-1-back-up-the-bios) |
+| back up the save of a game | `pocket-gba-save-dumper`, button **A** | yes | [Part 2](#part-2-back-up-a-cartridge-save) |
+| put a save onto a game (e.g. from the Pocket's GBA core) | `pocket-gba-save-dumper`, button **R** | yes | [Part 3](#part-3-put-a-save-onto-a-cartridge-experimental) |
+
+Do the [Setup](#setup-once) first. The parts don't depend on each other: you can
+go straight to Part 2 without doing Part 1.
 
 [README](../README.md)
 
@@ -47,6 +59,9 @@ show the same checksum (CRC32 `81977335`), so the BIOS arrived without errors.*
 
 ## Part 1: Back up the BIOS
 
+Program: **pocket-gba-bios-dumper**. Result: `gba_bios.bin` for the Pocket's
+GBA core.
+
 1. **No cartridge** in the GBA. Connect the cable (purple → Pocket, grey → GBA).
 2. On the Pocket, start **openFPGA → Game Boy Advance → pocket-gba-bios-dumper**.
 3. Press **A** on the Pocket (not L).
@@ -71,7 +86,9 @@ show the same checksum (CRC32 `81977335`), so the BIOS arrived without errors.*
 
 ## Part 2: Back up a cartridge save
 
-Backing up **only reads**. It never changes the save on the cartridge.
+Program: **pocket-gba-save-dumper**, button **A**. Result: a normal `.sav`
+file that emulators and the Pocket's GBA core can use. Backing up **only
+reads**. It never changes the save on the cartridge.
 
 1. Switch the GBA **off** and insert the game. Connect the cable.
 2. On the Pocket, start **pocket-gba-save-dumper** and press **A**.
@@ -112,8 +129,10 @@ SRAM and Flash 64 KB are only tested in the emulator so far.
 
 ## Part 3: Put a save onto a cartridge (experimental)
 
+Program: **pocket-gba-save-dumper**, button **R**.
+
 > **New in v0.5.0, tested on real hardware with three cartridges so far**
-> (EEPROM 512 B, EEPROM 8 KiB, Flash 128 KiB; SRAM and Flash 64 KiB not yet). Use a cartridge
+> (see the table below; SRAM and Flash 64 KB not yet). Use a cartridge
 > whose save you don't mind losing for your first try, and keep a copy of
 > every save you care about.
 
@@ -144,6 +163,17 @@ it, so you can undo it.
    back to check it. The Pocket shows **"written and checked: OK"**.
 8. Quit the core (**Analogue button → Quit**). The `.sav` file on the SD card
    now holds the cartridge's **old** save. To undo, run step 4 to 8 again.
+
+Tested on a real GBA SP (a backup written back over a newer save, and the game
+showed the old save again):
+
+| Game | Save | Result |
+|---|---|---|
+| Rayman Raving Rabbids | EEPROM 512 B | written and checked: OK |
+| NES Classic: The Legend of Zelda | EEPROM 8 KB | written and checked: OK |
+| Pokémon Emerald | Flash 128 KB | written and checked: OK, under 3 minutes in all |
+
+If something goes wrong, the Pocket shows one of these messages:
 
 | Message | What it means |
 |---|---|
