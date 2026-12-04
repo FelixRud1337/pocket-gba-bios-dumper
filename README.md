@@ -44,7 +44,7 @@ test pins of the built-in GBC CPU) can leave the GBC boot ROM visible after
 switching a GBA SP into GBC mode. The result is shown on the GBA SP screen. Details:
 [docs/GBC-BOOT-TEST.md](docs/GBC-BOOT-TEST.md).
 
-## Save dumper (v0.5.0, tested on real hardware)
+## Save dumper (v0.6.0, tested on real hardware)
 
 A second ROM, `pocket-gba-save-dumper.gba`, backs up the **save of a game
 cartridge** inserted in the real GBA, over the same cable. It supports SRAM,
@@ -56,8 +56,8 @@ cartridge. Since v0.5.0 it can also write a save back (see below).
 2. Start `pocket-gba-save-dumper` on the Pocket and press **A**.
 3. Hold **START + SELECT** on the GBA and switch it on. The GBA skips the
    game and receives the payload, which shows the game and the save type.
-4. **Fast mode (v0.6.0, about 1 second instead of 1 minute; emulator
-   tested, real hardware test pending):** both screens
+4. **Fast mode (v0.6.0, about 1 second instead of 1 minute; tested on
+   real hardware with Flash 128 KiB):** both screens
    ask you to turn the cable around (small plug into the GBA, both stay
    on), then press **A on the GBA**. Or press **B on the Pocket** to keep
    the normal way without turning the cable. See

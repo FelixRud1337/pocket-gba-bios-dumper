@@ -4,6 +4,18 @@ PC adapter, no GameCube.
 
 Step-by-step guide with photos: `docs/GUIDE.md` in the zip.
 
+## New in v0.6.0: fast mode (about 1 second instead of 1 minute)
+
+After the GBA has read the save, both screens offer **fast mode**: turn the
+link cable around (small purple plug into the GBA, both stay on) and press
+**A on the GBA**. The GBA then sends the save at 2 MHz instead of 115200 bps.
+Every 1 KiB block has its own CRC32 and is sent up to three times, so a lost
+bit only costs a repeat. **B on the Pocket** keeps the normal way, with no
+cable turn. Turn the cable back afterwards for the next run.
+
+Also new: `link-meter/`, a small tool that measured which link modes and
+speeds the Pocket's link port really handles (source only, for the curious).
+
 ## New in v0.5.0: write a save to a cartridge
 
 Start the save dumper and press **R**. It writes a `.sav` from the SD card to
@@ -23,7 +35,7 @@ bank switch commands to it.
 | File | What it does |
 |---|---|
 | `pocket-gba-bios-dumper.gba` (v0.3.1) | Reads the BIOS of the GBA connected by cable |
-| `pocket-gba-save-dumper.gba` (v0.5.0) | Reads the save of a cartridge inserted in that GBA, and (press R) writes a save to it |
+| `pocket-gba-save-dumper.gba` (v0.6.0) | Reads the save of a cartridge inserted in that GBA, and (press R) writes a save to it |
 | `tools/verify-dump.ps1` | Extracts `gba_bios.bin` and checks its MD5 |
 | `tools/extract-save.ps1` | Extracts the game's `.sav` and checks its CRC32 |
 | `tools/prepare-write.ps1` | Prepares a `.sav` for writing to a cartridge |
@@ -37,7 +49,7 @@ with the openFPGA **Spiritualized GBA** core. Step by step: `docs/GUIDE.md`.
 - **BIOS:** CRC32 `81977335` on GBA and Pocket, MD5 `a860e8c0b6d573d191e4ec7db1b1e4f6` (the known GBA BIOS), about 20 seconds.
 - **EEPROM 512 B** (Rayman Raving Rabbids): CRC OK.
 - **EEPROM 8 KiB** (NES Classic: Zelda): CRC OK, byte-identical to a CartTools dump.
-- **Flash 128 KiB** (Pokémon Emerald): CRC OK, about 1 minute. The Pocket's cartridge tools can't back up this save type.
+- **Flash 128 KiB** (Pokémon Emerald): CRC OK, about 1 minute; with fast mode about 1 second, byte-identical. The Pocket's cartridge tools can't back up this save type.
 
 **Writing** (each time an earlier backup was written over a changed save and checked):
 

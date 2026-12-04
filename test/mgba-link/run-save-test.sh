@@ -55,7 +55,7 @@ run no-save   1 receiver/receiver.gba       4 sram
 # Reproduction cartridge: FLASH1M ID string, but SRAM. Reading must not
 # change the SRAM (v0.4.x sent the bank switch command into it).
 run repro     1 receiver/receiver_save3.gba 1 sram
-# Fast mode (v0.6.0): the GBA sends in Normal mode (mGBA: no cable turn needed)
+# Fast mode (v0.6.0): the GBA sends in Normal mode (the harness re-plugs the cable the other way round)
 FAST=1
 run sram      1 receiver/receiver_save1.gba 1
 run flash64   2 receiver/receiver_save2.gba 1

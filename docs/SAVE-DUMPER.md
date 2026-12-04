@@ -196,6 +196,13 @@ restarts, rounds and the time.
 After a fast backup the cable is the wrong way round for the next
 multiboot: turn it back (small plug into the Pocket).
 
+Real hardware, 2026-12-04 (GBA SP, AGB-005, Pocket with the Spiritualized
+GBA core): Pokémon Emerald, Flash 128 KiB. Fast mode gave CRC32 `AFB8B2FF`
+on GBA and Pocket ("CRC OK"), and the `.sav` on the SD card is
+byte-identical to the earlier backup made the normal (Multi-Play) way.
+The mincer-ray core cannot run the dumper at all: multiboot does not start
+there.
+
 ## The `.sav` file on the Pocket
 
 The host ROM contains `FLASH1M_V103`, so the core gives it 128 KiB of Flash
@@ -351,6 +358,10 @@ a wrong echo is sent again from its start. One byte per transfer, so sending
   both 0 retries. Flash 128 KiB (Pokémon Emerald): CRC `AFB8B2FF`
   on GBA, Pocket and in the `.sav`; the Pocket core does give the ROM
   128 KiB Flash and accepts the sector erase. SRAM and Flash 64 KiB: not yet.
+- Fast mode (v0.6.0) in mGBA: `run-save-test.sh` runs five save types with
+  `FAST=1` (the harness plugs the cable in the other way round), all pass.
+  On real hardware, 2026-12-04: Flash 128 KiB (Pokémon Emerald), CRC
+  `AFB8B2FF`, `.sav` byte-identical to the Multi-Play backup.
 - If the payload shows "No cartridge found", it now also shows what it reads
   at `0xA0` (title, code) and the header checksum, to tell a loose cartridge
   (open bus: counting numbers) from a detection problem. In the first real

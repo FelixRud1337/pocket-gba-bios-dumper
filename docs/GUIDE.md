@@ -99,8 +99,15 @@ reads**. It never changes the save on the cartridge.
 
    ![GBA SP with Save Dumper v0.4.1: Pokémon Emerald, Flash 128 KB, CRC32 AFB8B2FF](images/save-dump-gba-sp-payload.jpg)
 
-5. Wait until the Pocket shows **CRC OK** and **Saved**. For 128 KB this takes
-   about a minute, for small saves only seconds.
+5. Both screens now offer **FAST MODE**. Choose one:
+   - **Fast (about 1 second):** pull out both plugs, turn the cable around
+     (small purple plug into the **GBA**, large grey plug into the Pocket),
+     keep both switched on and press **A on the GBA**.
+   - **Normal (about 1 minute for 128 KB):** press **B on the Pocket** and
+     leave the cable as it is.
+
+   Wait until the Pocket shows **CRC OK** and **Saved**. After the fast way,
+   turn the cable back (small plug into the Pocket) for the next time.
 
    ![Pocket after the save dump: CRC32 GBA and Pocket both AFB8B2FF, CRC OK, Saved](images/save-dump-pocket-crc-ok.jpg)
 
@@ -121,7 +128,7 @@ Tested on a real GBA SP:
 |---|---|---|
 | Rayman Raving Rabbids | EEPROM 512 B | CRC OK |
 | NES Classic: The Legend of Zelda | EEPROM 8 KB | CRC OK, identical to CartTools |
-| Pokémon Emerald | Flash 128 KB | CRC OK, about 1 minute |
+| Pokémon Emerald | Flash 128 KB | CRC OK, about 1 minute (fast mode: about 1 second, identical file) |
 
 SRAM and Flash 64 KB are only tested in the emulator so far.
 
