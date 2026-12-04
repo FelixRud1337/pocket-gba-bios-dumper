@@ -77,7 +77,7 @@ Tested in the mGBA link test with all save types, and on a real **GBA SP**
 |---|---|---|
 | Rayman Raving Rabbids (BQ3P) | EEPROM 512 B | CRC `326E684E` on GBA and Pocket, 0 retries |
 | NES Classic: The Legend of Zelda (FZLE) | EEPROM 8 KiB | CRC `64EBBCB6`, 0 retries, 4.2 s, **byte-identical** to the save dumped by CartTools in the Pocket's cartridge slot |
-| Pokémon Emerald | **Flash 128 KiB** | CRC `AFB8B2FF` on GBA, Pocket and in the `.sav` on the SD card; 30 of 32 sectors carry the game's save signature; transfer took about 1 minute |
+| Pokémon Emerald | **Flash 128 KiB** | CRC `AFB8B2FF` on GBA, Pocket and in the `.sav` on the SD card; 30 of 32 sectors carry the game's save signature; transfer took about 1 minute the normal way, about 1 second with fast mode (v0.6.0, 2026-12-04: same CRC, `.sav` byte-identical) |
 
 <p>
 <img src="docs/images/save-dump-gba-sp-payload.jpg" width="48%" alt="GBA SP screen: Save Dumper v0.4.1, Pokemon Emerald, Flash 128 KB, CRC32 AFB8B2FF, both reads identical">
