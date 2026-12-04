@@ -56,9 +56,16 @@ cartridge. Since v0.5.0 it can also write a save back (see below).
 2. Start `pocket-gba-save-dumper` on the Pocket and press **A**.
 3. Hold **START + SELECT** on the GBA and switch it on. The GBA skips the
    game and receives the payload, which shows the game and the save type.
-4. Wait for **CRC OK** and **Saved**, then quit the core.
+4. **Fast mode (v0.6.0, about 1 second instead of 1 minute; emulator
+   tested, real hardware test pending):** both screens
+   ask you to turn the cable around (small plug into the GBA, both stay
+   on), then press **A on the GBA**. Or press **B on the Pocket** to keep
+   the normal way without turning the cable. See
+   [docs/SAVE-DUMPER.md](docs/SAVE-DUMPER.md#fast-mode-v060-turn-the-cable-around).
+5. Wait for **CRC OK** and **Saved**, then quit the core.
    For a 128 KiB save, note the CRC32 shown on the Pocket.
-5. On the PC:
+   After the fast mode, turn the cable back for the next time.
+6. On the PC:
    ```powershell
    .\tools\extract-save.ps1 -SavPath "<SD>\Saves\gba\common\pocket-gba-save-dumper.sav" -OutPath ".\My Game.sav"
    ```

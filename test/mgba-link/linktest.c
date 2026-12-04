@@ -28,6 +28,11 @@
 //     EXPECT_HOST=<file>      the host's .sav must start with this (the backup)
 //     EXPECT_WS=<hex>         write state in the meta block (F1 = OK), if any
 //     EXPECT_UI=<n>           final screen: 2 = write result, 3 = stopped (default 2)
+//   FAST=1                    save mode: use the fast mode (v0.6.0). Needs HOST_UI and
+//                             SLAVE_SKIP=<hex> (address of the payload's
+//                             fastSkipPlugCheck: mGBA cannot turn the cable around).
+//                             Without FAST=1 the host's fast screen is left with B
+//                             (normal way), if HOST_UI is given.
 //   METER_MODE=1              the host is the link meter (link-meter/host): A at
 //                             PRESS_A, then START/A now and then on both sides
 //                             (result pages, "turn the cable around"); ends when
@@ -85,6 +90,9 @@ static int confirmB = 0;
 static volatile int uiFinal = 0;
 static int confirmFrame = 0;
 static int meterMode = 0;
+static int fastMode = 0;
+static uint32_t slaveSkipAddr = 0;
+static volatile int hostUi = 0;
 
 static uint8_t* hostFlash(void) {
 	struct GBA* gba = players[0].core->board;
@@ -167,6 +175,15 @@ static void hostFrame(struct mCoreThread* t) {
 			hostStatus = 1;
 			hostFrameAtStatus = f;
 		}
+	} else if (saveMode && hostUiAddr) {
+		// Read mode: A in the menu. On the fast screen (uiStage 5) either
+		// wait for the GBA (FAST=1) or choose the normal way with B.
+		uint32_t keys = (f >= pressA && f < pressA + 4) ? 1 : 0;
+		hostUi = p->core->rawRead8(p->core, hostUiAddr, -1);
+		if (hostUi == 5 && !fastMode && f % 20 < 4) {
+			keys = 2;   // B
+		}
+		p->core->setKeys(p->core, keys);
 	} else if (meterMode) {
 		uint32_t keys = (f >= pressA && f < pressA + 4) ? 1 : 0;   // A
 		if (f > pressA + 600 && f % 180 < 4) {
@@ -226,6 +243,15 @@ static void slaveFrame(struct mCoreThread* t) {
 	int f = ++p->frame;
 	if (f == 10 && bootDelayAddr) {
 		p->core->rawWrite32(p->core, bootDelayAddr, -1, bootDelay);
+	}
+	if (fastMode && hostUi == 5) {
+		// "Cable turned around": skip the plug check, press A
+		if (slaveSkipAddr) {
+			p->core->rawWrite8(p->core, slaveSkipAddr, -1, 1);
+		}
+		p->core->setKeys(p->core, f % 30 < 4 ? 1 : 0);
+	} else if (saveMode) {
+		p->core->setKeys(p->core, 0);
 	}
 	if (meterMode) {
 		// A now and then: "cable turned around" and the result pages
@@ -297,6 +323,9 @@ int main(int argc, char** argv) {
 	}
 	saveMode = getenv("SAVE_MODE") && atoi(getenv("SAVE_MODE"));
 	meterMode = getenv("METER_MODE") && atoi(getenv("METER_MODE"));
+	fastMode = getenv("FAST") && atoi(getenv("FAST"));
+	slaveSkipAddr = envHex("SLAVE_SKIP");
+	hostUiAddr = envHex("HOST_UI");
 	writeMode = getenv("WRITE_MODE") && atoi(getenv("WRITE_MODE"));
 	if (writeMode) {
 		saveMode = 1;
@@ -348,8 +377,26 @@ int main(int argc, char** argv) {
 	mCoreThreadStart(&players[1].thread);
 
 	int waits = 0;
+	int swapped = 0;
 	while (!(players[0].done && players[1].done)) {
 		usleep(20000);
+		if (fastMode && !swapped && hostUi == 5) {
+			// The user turns the cable around: the GBA becomes player 0
+			swapped = 1;
+			mCoreThreadInterrupt(&players[0].thread);
+			mCoreThreadInterrupt(&players[1].thread);
+			// In mGBA's Normal mode only player 0 can send. Unplug the host
+			// and plug it in again as player 1 (like turning the cable).
+			players[0].id = 1;
+			players[1].id = 0;
+			GBASIOLockstepCoordinatorDetach(&coord, &players[0].driver);
+			GBASIOLockstepCoordinatorAttach(&coord, &players[0].driver);
+			players[0].driver.lockstepId = 0;   // register again as a new player
+			players[0].driver.d.reset(&players[0].driver.d);
+			mCoreThreadContinue(&players[1].thread);
+			mCoreThreadContinue(&players[0].thread);
+			printf("(cable turned around: the GBA is player 0 now)\n");
+		}
 		if (players[0].done && ++waits > 100) {
 			break;   // the slave may sleep in lockstep once the master is done
 		}
