@@ -12,7 +12,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Build all ROMs (BIOS dumper, save dumper, GBC boot ROM test)
+      - name: Build all ROMs (BIOS dumper, save dumper, GBC boot ROM test, link meter)
         run: make
 
       - name: Upload ROM
@@ -23,6 +23,8 @@ jobs:
             host/pocket-gba-bios-dumper.gba
             save-host/pocket-gba-save-dumper.gba
             gbc-test/host/pocket-gbc-boot-test.gba
+            link-meter/host/pocket-link-meter.gba
+            link-meter/README.md
             docs/GBC-BOOT-TEST.md
             tools/extract-save.ps1
             tools/prepare-write.ps1

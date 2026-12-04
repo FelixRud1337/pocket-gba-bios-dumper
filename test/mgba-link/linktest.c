@@ -28,6 +28,12 @@
 //     EXPECT_HOST=<file>      the host's .sav must start with this (the backup)
 //     EXPECT_WS=<hex>         write state in the meta block (F1 = OK), if any
 //     EXPECT_UI=<n>           final screen: 2 = write result, 3 = stopped (default 2)
+//   METER_MODE=1              the host is the link meter (link-meter/host): A at
+//                             PRESS_A, then START/A now and then on both sides
+//                             (result pages, "turn the cable around"); ends when
+//                             the host log says "== end ==" or "== part 2" (mGBA
+//                             cannot turn the cable around: player 1 always stays
+//                             the parent). PASS = that point was reached.
 // Exit code: 0 = CRC OK and payload image identical, 1 = failed, 2 = usage.
 // In SAVE_MODE: 0 = the host's .sav holds exactly SLAVE_SAVE.
 //
@@ -78,6 +84,7 @@ static uint32_t hostUiAddr = 0;
 static int confirmB = 0;
 static volatile int uiFinal = 0;
 static int confirmFrame = 0;
+static int meterMode = 0;
 
 static uint8_t* hostFlash(void) {
 	struct GBA* gba = players[0].core->board;
@@ -160,10 +167,33 @@ static void hostFrame(struct mCoreThread* t) {
 			hostStatus = 1;
 			hostFrameAtStatus = f;
 		}
+	} else if (meterMode) {
+		uint32_t keys = (f >= pressA && f < pressA + 4) ? 1 : 0;   // A
+		if (f > pressA + 600 && f % 180 < 4) {
+			keys = 8;   // START (leave the result pages)
+		} else if (f > pressA + 600 && f % 180 >= 90 && f % 180 < 94) {
+			keys = 1;   // A (next page / "yes, turn the cable around")
+		}
+		p->core->setKeys(p->core, keys);
+		if (f % 60 == 0 && !hostStatus) {
+			char buf[0x3F00];
+			int n = 0;
+			for (uint32_t a = 0x4100; a < 0x7FF0 && n < (int) sizeof(buf) - 1; a++, n++) {
+				buf[n] = p->core->rawRead8(p->core, 0x0E000000 + a, -1);
+				if (!buf[n]) {
+					break;
+				}
+			}
+			buf[n] = 0;
+			if (strstr(buf, "== end ==") || strstr(buf, "== part 2")) {
+				hostStatus = 1;
+				hostFrameAtStatus = f;
+			}
+		}
 	} else {
 		p->core->setKeys(p->core, (f >= pressA && f < pressA + 4) ? 1 : 0);   // A
 	}
-	if (f % 600 == 0) {
+	if (f % (meterMode ? 60 : 600) == 0) {
 		char name[64];
 		snprintf(name, sizeof(name), "host_%03ds.png", f / 60);
 		savePng(p, name);
@@ -181,7 +211,7 @@ static void hostFrame(struct mCoreThread* t) {
 		}
 		status = p->core->rawRead8(p->core, 0x0E004008, -1);
 	}
-	if (!hostStatus && memcmp(magic, "PGBD", 4) == 0 && status >= 1) {
+	if (!meterMode && !hostStatus && memcmp(magic, "PGBD", 4) == 0 && status >= 1) {
 		hostStatus = status;
 		hostFrameAtStatus = f;
 	}
@@ -196,6 +226,10 @@ static void slaveFrame(struct mCoreThread* t) {
 	int f = ++p->frame;
 	if (f == 10 && bootDelayAddr) {
 		p->core->rawWrite32(p->core, bootDelayAddr, -1, bootDelay);
+	}
+	if (meterMode) {
+		// A now and then: "cable turned around" and the result pages
+		p->core->setKeys(p->core, (f > 600 && f % 240 >= 120 && f % 240 < 124) ? 1 : 0);
 	}
 	if (f % 600 == 0) {
 		char name[64];
@@ -262,6 +296,7 @@ int main(int argc, char** argv) {
 		return 2;
 	}
 	saveMode = getenv("SAVE_MODE") && atoi(getenv("SAVE_MODE"));
+	meterMode = getenv("METER_MODE") && atoi(getenv("METER_MODE"));
 	writeMode = getenv("WRITE_MODE") && atoi(getenv("WRITE_MODE"));
 	if (writeMode) {
 		saveMode = 1;
