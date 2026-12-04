@@ -16,7 +16,7 @@ file on the SD card, so they never overwrite each other.
 |---|---|---|---|
 | get the BIOS of my GBA (usually once) | `pocket-gba-bios-dumper` | **no** | [Part 1](#part-1-back-up-the-bios) |
 | back up the save of a game | `pocket-gba-save-dumper`, button **A** | yes | [Part 2](#part-2-back-up-a-cartridge-save) |
-| put a save onto a game (e.g. from the Pocket's GBA core) | `pocket-gba-save-dumper`, button **R** | yes | [Part 3](#part-3-put-a-save-onto-a-cartridge-experimental) |
+| put a save onto a game (e.g. from the Pocket's GBA core) | `pocket-gba-save-dumper`, button **R** | yes | [Part 3](#part-3-put-a-save-onto-a-cartridge) |
 
 Do the [Setup](#setup-once) first. The parts don't depend on each other: you can
 go straight to Part 2 without doing Part 1.
@@ -127,7 +127,7 @@ SRAM and Flash 64 KB are only tested in the emulator so far.
 
 ---
 
-## Part 3: Put a save onto a cartridge (experimental)
+## Part 3: Put a save onto a cartridge
 
 Program: **pocket-gba-save-dumper**, button **R**.
 
