@@ -44,22 +44,28 @@ test pins of the built-in GBC CPU) can leave the GBC boot ROM visible after
 switching a GBA SP into GBC mode. The result is shown on the GBA SP screen. Details:
 [docs/GBC-BOOT-TEST.md](docs/GBC-BOOT-TEST.md).
 
-## New: save dumper (v0.4.1, tested on real hardware)
+## Save dumper (v0.6.0, tested on real hardware)
 
 A second ROM, `pocket-gba-save-dumper.gba`, backs up the **save of a game
 cartridge** inserted in the real GBA, over the same cable. It supports SRAM,
 Flash 64 KiB, **Flash 128 KiB** (e.g. Pokémon Emerald, which the Pocket's
 cartridge tools cannot back up) and EEPROM. Backing up never changes the
-cartridge. Since v0.5.0 it can also write a save back (see below,
-experimental).
+cartridge. Since v0.5.0 it can also write a save back (see below).
 
 1. Insert the game into the GBA (switched off). Connect the cable as below.
 2. Start `pocket-gba-save-dumper` on the Pocket and press **A**.
 3. Hold **START + SELECT** on the GBA and switch it on. The GBA skips the
    game and receives the payload, which shows the game and the save type.
-4. Wait for **CRC OK** and **Saved**, then quit the core.
+4. **Fast mode (v0.6.0, about 1 second instead of 1 minute; tested on
+   real hardware with Flash 128 KiB):** both screens
+   ask you to turn the cable around (small plug into the GBA, both stay
+   on), then press **A on the GBA**. Or press **B on the Pocket** to keep
+   the normal way without turning the cable. See
+   [docs/SAVE-DUMPER.md](docs/SAVE-DUMPER.md#fast-mode-v060-turn-the-cable-around).
+5. Wait for **CRC OK** and **Saved**, then quit the core.
    For a 128 KiB save, note the CRC32 shown on the Pocket.
-5. On the PC:
+   After the fast mode, turn the cable back for the next time.
+6. On the PC:
    ```powershell
    .\tools\extract-save.ps1 -SavPath "<SD>\Saves\gba\common\pocket-gba-save-dumper.sav" -OutPath ".\My Game.sav"
    ```
@@ -84,7 +90,7 @@ Tested in the mGBA link test with all save types, and on a real **GBA SP**
 SRAM and Flash 64 KiB are only emulator tested so far.
 Details: [docs/SAVE-DUMPER.md](docs/SAVE-DUMPER.md)
 
-### Writing a save to the cartridge (v0.5.0, experimental)
+### Writing a save to the cartridge (v0.5.0)
 
 > **Tested on real hardware with three cartridges so far** (EEPROM 512 B,
 > EEPROM 8 KiB and Flash 128 KiB, see below). SRAM and Flash 64 KiB writing

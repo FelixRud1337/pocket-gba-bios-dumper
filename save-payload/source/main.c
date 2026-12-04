@@ -42,6 +42,9 @@
 #define CMD_COMMIT  0xE5A5   // write the received save to the cartridge
 #define CMD_STATUS  0xE700   // reply 0xE700 | write state
 #define RPL_STATUS  0xE700
+// Fast mode (v0.6.0): the GBA sends the save in Normal mode after the cable
+// has been turned around, see fast.iwram.c
+#define CMD_FAST    0xFA57   // answer: same value
 
 // Write state (low byte of RPL_STATUS). 0..100 = progress in percent.
 #define WS_IDLE        0xF0   // nothing written (yet)
@@ -120,6 +123,14 @@ static volatile bool wStarted = false;
 static volatile u32 wCrc = 0;          // CRC32 announced by the host
 static volatile bool commitRequested = false;
 static volatile u8 wState = WS_IDLE;
+
+// Fast mode: set when the host asks for it, cleared by the next page request
+static volatile bool fastRequested = false;
+// mGBA link test only: mGBA cannot turn the cable around, so the test skips
+// the "do I have the small plug?" check by setting this (test/mgba-link).
+__attribute__((used)) volatile u8 fastSkipPlugCheck = 0;
+
+IWRAM_CODE void fastSend(const u8* data, u32 size, const u32* blockCrc);
 
 // ===========================================================================
 // Small helpers
@@ -650,8 +661,12 @@ static void serialIsr(void) {
     u8 value = addr < size ? served[addr] : 0xFF;
     R_SIOMLT_SEND = (u16)(((req & 0x7F) << 8) | value);
     lastRequest = addr;
+  } else if (req == CMD_FAST) {
+    fastRequested = true;
+    R_SIOMLT_SEND = CMD_FAST;
   } else if ((req & 0xFF00) == CMD_PAGE) {
     page = req & 0xFF;
+    fastRequested = false;   // the Pocket chose the normal way
     R_SIOMLT_SEND = (u16)(RPL_PAGE | (req & 0xFF));
   } else if (req == CMD_DONE) {
     done = true;
@@ -713,7 +728,7 @@ int main(void) {
   tte_init_se_default(0, BG_CBB(0) | BG_SBB(31));
   tte_erase_screen();
   tte_set_pos(0, 0);
-  tte_write("Save Dumper v0.5.0 payload\n\n");
+  tte_write("Save Dumper v0.6.0 payload\n\n");
 
   // Answer the Pocket right away ("busy"), so it knows the GBA is alive.
   R_RCNT = 0;
@@ -764,7 +779,7 @@ int main(void) {
       VBlankIntrWait();
     tte_erase_screen();
     tte_set_pos(0, 0);
-    tte_write("Save Dumper v0.5.0 payload\n\n");
+    tte_write("Save Dumper v0.6.0 payload\n\n");
   }
 
   R_WAITCNT = 0x4317;   // the usual game setting: faster ROM reads
@@ -840,9 +855,52 @@ int main(void) {
   tte_write("\nWaiting for Pocket...\n");
 
   bool helloShown = false;
+  bool fastShown = false;
   u32 lastShown = 0xFFFFFFFF;
+  static u32 blockCrc[SAVE_MAX / 1024];
   while (true) {
     VBlankIntrWait();
+    key_poll();
+    if (fastRequested && !fastShown) {
+      fastShown = true;
+      tte_erase_screen();
+      tte_set_pos(0, 0);
+      tte_write("Save Dumper v0.6.0 payload\n\nFAST MODE\n\n");
+      tte_write("1. Pull out both cable plugs.\n");
+      tte_write("2. Turn the cable around:\n   SMALL (purple) plug into\n   THIS GBA, LARGE (grey)\n   plug into the Pocket.\n");
+      tte_write("3. Press A on this GBA.\n\n");
+      tte_write("(Both stay switched on.)\n");
+      for (u32 b = 0; b * 1024 < size; b++) {
+        u32 len = size - b * 1024 < 1024 ? size - b * 1024 : 1024;
+        blockCrc[b] = ~crcUpdate(0xFFFFFFFF, &served[INFO_SIZE + b * 1024], len);
+      }
+    }
+    if (fastShown && !fastRequested) {
+      // The Pocket asked for a page: it chose the normal (slow) way.
+      fastShown = false;
+      tte_erase_screen();
+      tte_set_pos(0, 0);
+      tte_write("Save Dumper v0.6.0 payload\n\nNormal mode (no cable turn).\nSending...\n");
+    }
+    if (fastShown && key_hit(KEY_A)) {
+      // Multi-Play: SI reads 0 only on the device with the small plug.
+      if ((R_SIOCNT & 0x0004) && !fastSkipPlugCheck) {
+        tte_set_pos(0, 8 * 14);
+        tte_write("The SMALL plug is not in\nthis GBA yet. Turn the cable\naround, then press A again.");
+      } else {
+        REG_IE &= ~IRQ_SERIAL;
+        R_SIOCNT = 0;
+        tte_set_pos(0, 8 * 14);
+        tte_write("Sending (3 times)...          \n                              \n                              ");
+        REG_IME = 0;
+        fastSend(&served[INFO_SIZE], size, blockCrc);
+        REG_IME = 1;
+        tte_set_pos(0, 8 * 14);
+        tte_write("Sent. Check the Pocket.       \nYou can switch off this GBA.  \n                              ");
+        while (true)
+          VBlankIntrWait();
+      }
+    }
     if (helloSeen && !helloShown) {
       tte_write("Connected. Sending...\n");
       helloShown = true;
@@ -879,7 +937,7 @@ int main(void) {
       u32 crc = ~crcUpdate(0xFFFFFFFF, &served[INFO_SIZE], size);
       tte_erase_screen();
       tte_set_pos(0, 0);
-      tte_write("Save Dumper v0.5.0 payload\n\nGame: ");
+      tte_write("Save Dumper v0.6.0 payload\n\nGame: ");
       tte_write(title);
       tte_write("\nSave: ");
       tte_write(typeName(type));

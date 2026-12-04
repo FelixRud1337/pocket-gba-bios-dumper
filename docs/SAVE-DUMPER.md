@@ -7,7 +7,7 @@ multiboot and Multi-Play link code.
 
 **Reading (backup)** never changes the cartridge's save. Since v0.5.0 it can
 also **write** a save to the cartridge (menu button **R**, see
-[Writing a save](#writing-a-save-v050-experimental)). Writing only happens
+[Writing a save](#writing-a-save-v050)). Writing only happens
 after the old save has been read and kept, and after you confirm on the
 Pocket.
 
@@ -144,6 +144,65 @@ Info block:
 
 Save type 6 = SRAM 64 KiB (reproduction cartridge).
 
+## Fast mode (v0.6.0): turn the cable around
+
+Measured with the link meter (`link-meter/`, real GBA SP + Pocket with the
+Spiritualized GBA core): Normal mode, 32 bit, 2 MHz moves about 200 KB/s
+without a single lost word, in both directions. Over the GBA link cable
+(AGB-005) Normal mode is one-way, from the device with the **small (purple)
+plug** to the other one. Multiboot needs the Pocket to hold the small plug,
+so the fast mode turns the cable around after the payload has started:
+
+1. Pocket: menu **A**. Multiboot, the GBA reads the save, the Pocket reads
+   the info block (Multi-Play, as before).
+2. The Pocket sends `0xFA57` (CMD_FAST); the payload answers `0xFA57`. Both
+   screens say: turn the cable around, then press **A on the GBA**.
+   **B on the Pocket** instead keeps the normal way (Multi-Play, the cable
+   stays as it is; the payload leaves the fast screen when the first page
+   request arrives).
+3. The GBA checks that it holds the small plug now (Multi-Play `SIOCNT`
+   bit 2 = SI reads 0 only on the parent) and sends the save as Normal-mode
+   master, 2 MHz, 5 µs between words.
+4. The Pocket listens as Normal-mode slave (polling, interrupts off) and
+   stores the save; then the CRC32 of the whole save is compared with the
+   one from the info block as before.
+
+There is no way back in this direction, so the GBA sends everything
+**three times**, cut into 1 KiB blocks:
+
+| Word | Content |
+|---|---|
+| `0xB10C0000 \| round << 8 \| block` | block header |
+| 256 words (fewer for the last block of a 512-byte save) | data, little endian |
+| CRC32 of the block | check value |
+| 300 µs pause | |
+
+After each round there is a 0.5 s pause, in which the Pocket checks the
+CRC32 of every block it got in that round. A block with a matching CRC is
+kept; later rounds do not touch it. The Pocket stops as soon as every block
+is good (normally after the first round, under a second for 128 KiB).
+After the last round the GBA sends `0xE11DE11D`.
+
+Guard against a lost bit: the slave counts 32 clock pulses per word. If it
+missed some, every following word would be shifted. So after every pause
+of more than 80 µs the Pocket stops listening and starts a fresh word, and
+a block that was not complete at that point is dropped (it comes again in
+the next round).
+
+The log (in the `.sav` for saves up to 64 KiB) has a `fast:` line with the
+counts: words, block headers, good blocks, bad CRCs, words outside a block,
+restarts, rounds and the time.
+
+After a fast backup the cable is the wrong way round for the next
+multiboot: turn it back (small plug into the Pocket).
+
+Real hardware, 2026-12-04 (GBA SP, AGB-005, Pocket with the Spiritualized
+GBA core): Pokémon Emerald, Flash 128 KiB. Fast mode gave CRC32 `AFB8B2FF`
+on GBA and Pocket ("CRC OK"), and the `.sav` on the SD card is
+byte-identical to the earlier backup made the normal (Multi-Play) way.
+The mincer-ray core cannot run the dumper at all: multiboot does not start
+there.
+
 ## The `.sav` file on the Pocket
 
 The host ROM contains `FLASH1M_V103`, so the core gives it 128 KiB of Flash
@@ -177,7 +236,7 @@ its real size, ready to be used by the Pocket core or an emulator.
 **Every attempt replaces the previous result.** Copy the `.sav` away after
 each successful run.
 
-## Writing a save (v0.5.0, experimental)
+## Writing a save (v0.5.0)
 
 Press **R** in the menu. The save that is written is the one in the save
 dumper's own file `Saves/gba/common/pocket-gba-save-dumper.sav`. It works like
@@ -299,6 +358,10 @@ a wrong echo is sent again from its start. One byte per transfer, so sending
   both 0 retries. Flash 128 KiB (Pokémon Emerald): CRC `AFB8B2FF`
   on GBA, Pocket and in the `.sav`; the Pocket core does give the ROM
   128 KiB Flash and accepts the sector erase. SRAM and Flash 64 KiB: not yet.
+- Fast mode (v0.6.0) in mGBA: `run-save-test.sh` runs five save types with
+  `FAST=1` (the harness plugs the cable in the other way round), all pass.
+  On real hardware, 2026-12-04: Flash 128 KiB (Pokémon Emerald), CRC
+  `AFB8B2FF`, `.sav` byte-identical to the Multi-Play backup.
 - If the payload shows "No cartridge found", it now also shows what it reads
   at `0xA0` (title, code) and the header checksum, to tell a loose cartridge
   (open bus: counting numbers) from a detection problem. In the first real

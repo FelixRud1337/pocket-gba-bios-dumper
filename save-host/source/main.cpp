@@ -13,7 +13,7 @@
 #include "LinkCableMultiboot.hpp"
 #include "payload_bin.h"   // generated from data/payload.bin (bin2o)
 
-#define DUMPER_VERSION "0.5.0"
+#define DUMPER_VERSION "0.6.0"
 
 // --- Save type tag: makes the core give this ROM 128 KiB of Flash ----------
 extern "C" {
@@ -37,6 +37,16 @@ constexpr u32 INFO_SIZE = 64;
 constexpr u32 SAVE_MAX = 0x20000;
 constexpr u32 MAX_RETRIES = 200;
 constexpr u32 HELLO_TIMEOUT_FRAMES = 60 * 15;   // only while nothing answers
+constexpr u16 CMD_FAST = 0xFA57;   // fast mode (v0.6.0), see fast.iwram.c
+
+// Fast mode receiver (fast.iwram.c)
+extern "C" {
+struct FastStats {
+  u32 words, headers, good, badCrc, junk, resyncs, rounds, ms;
+};
+typedef u32 (*CrcFn)(const u8* data, u32 len);
+IWRAM_CODE u32 fastReceive(u8* dst, u32 size, CrcFn crc, FastStats* st);
+}
 
 enum SaveType : u8 {
   SAVE_NONE = 0,
@@ -78,7 +88,8 @@ static bool logFull = false;
 static bool keepFlash = false;
 // Where the write screens are, for the mGBA link test (test/mgba-link):
 // 1 = confirmation screen, 2 = write result, 3 = stopped before writing,
-// 4 = "save to write" screen (waits for A).
+// 4 = "save to write" screen (waits for A), 5 = fast mode: waiting for the
+// GBA (cable turned around).
 extern "C" {
 __attribute__((used)) volatile u8 uiStage = 0;
 }
@@ -775,6 +786,7 @@ struct Cart {
   bool writable;
   char title[13];
   char code[5];
+  bool usedFast;
 };
 
 enum { CHIP_NA = 0, CHIP_FLASH = 1, CHIP_FLASH_UNKNOWN = 2, CHIP_SRAM_REPRO = 3 };
@@ -796,7 +808,9 @@ static void printCart(const Cart& c) {
 // Multiboot, connect, read the info block and the whole save (into
 // received[INFO_SIZE...]) and check its CRC. On error it calls fail()
 // (which respects keepFlash) and returns false.
-static bool connectAndRead(bool testMode, Cart& c) {
+static int tryFast(const Cart& c);
+
+static bool connectAndRead(bool testMode, Cart& c, bool offerFast) {
   cls();
   if (!testMode) {
     print("Sending payload...\nNow switch the GBA on while\nholding START + SELECT.\n");
@@ -885,15 +899,30 @@ static bool connectAndRead(bool testMode, Cart& c) {
     return false;
   }
 
-  print("\nReading the save...\n");
+  c.usedFast = false;
+  if (offerFast) {
+    int fr = tryFast(c);
+    if (fr == 2) {
+      fail("fast transfer incomplete.\nTurn the cable back (small\nplug into the Pocket) and\ntry again");
+      return false;
+    }
+    c.usedFast = fr == 0;
+    if (!c.usedFast) {
+      cls();
+      printCart(c);
+    }
+  }
   u32 t0 = timeMs();
-  if (!readRange(INFO_SIZE, c.saveSize, true)) {
-    linkRawCable->deactivate();
-    fail("transfer failed");
-    return false;
+  if (!c.usedFast) {
+    print("\nReading the save...\n");
+    if (!readRange(INFO_SIZE, c.saveSize, true)) {
+      linkRawCable->deactivate();
+      fail("transfer failed");
+      return false;
+    }
   }
   logStart();
-  logS("transfer: complete, ");
+  logS(c.usedFast ? "transfer (fast): complete, " : "transfer: complete, ");
   logN(c.saveSize);
   logS(" bytes in ");
   logN(timeMs() - t0);
@@ -912,6 +941,66 @@ static bool connectAndRead(bool testMode, Cart& c) {
   return true;
 }
 
+static u32 crcForFast(const u8* data, u32 len) { return crc32(data, len); }
+
+// Fast mode: the GBA sends the save in Normal mode after the cable has been
+// turned around. Returns 0 = received, 1 = not used (normal way follows),
+// 2 = failed.
+static int tryFast(const Cart& c) {
+  bool ack = false;
+  for (int i = 0; i < 10 && !ack; i++) {
+    exchange(CMD_FAST);
+    Link::wait(2);
+    ack = exchange(CMD_FAST) == CMD_FAST;
+  }
+  if (!ack) {
+    logLine("fast: payload did not answer CMD_FAST, using the normal way");
+    return 1;
+  }
+  cls();
+  printCart(c);
+  print("\nFAST MODE (under 2 seconds)\n");
+  print("1. Pull out both cable plugs.\n");
+  print("2. Turn the cable around:\n   SMALL (purple) plug into\n   the GBA, LARGE (grey) plug\n   into the Pocket.\n");
+  print("3. Press A on the GBA.\n\n");
+  print("B: normal way instead\n   (about 1 minute, do NOT\n   turn the cable)");
+  logLine("fast: waiting for the GBA (cable turned around)");
+  linkRawCable->deactivate();
+  uiStage = 5;
+  FastStats st;
+  REG_IME = 0;
+  u32 r = fastReceive(&received[INFO_SIZE], c.saveSize, crcForFast, &st);
+  REG_IF = IRQ_VBLANK | IRQ_SERIAL | IRQ_TIMER0 | IRQ_TIMER1;
+  REG_IME = 1;
+  uiStage = 0;
+  logStart();
+  logS("fast: result ");
+  logN(r);
+  logS(" (0 OK, 1 B pressed, 2 incomplete), words ");
+  logN(st.words);
+  logS(", headers ");
+  logN(st.headers);
+  logS(", good blocks ");
+  logN(st.good);
+  logS(", bad CRC ");
+  logN(st.badCrc);
+  logS(", junk ");
+  logN(st.junk);
+  logS(", resyncs ");
+  logN(st.resyncs);
+  logS(", rounds ");
+  logN(st.rounds);
+  logS(", ");
+  logN(st.ms);
+  logS(" ms");
+  logEnd();
+  if (r == 1) {
+    linkRawCable->activate(LinkRawCable::BaudRate::BAUD_RATE_3);
+    return 1;
+  }
+  return r == 0 ? 0 : 2;
+}
+
 static void sendDone() {
   exchange(CMD_DONE);
   Link::wait(4);
@@ -926,9 +1015,10 @@ static void sendDone() {
 static void doRead(bool testMode) {
   keepFlash = false;
   Cart c;
-  if (!connectAndRead(testMode, c))
+  if (!connectAndRead(testMode, c, true))
     return;
-  sendDone();
+  if (!c.usedFast)
+    sendDone();
   bool crcOk = c.crcPocket == c.crcGba;
 
   cls();
@@ -946,6 +1036,8 @@ static void doRead(bool testMode) {
   if (stored && crcOk && c.saveSize == FLASH_SIZE)
     print("\n(128 KB: no log stored,\n note the CRC above)");
   print("\n\nNow quit the core (Analogue\nbutton > Quit) so the Pocket\nwrites the .sav file.");
+  if (c.usedFast)
+    print("\nTurn the cable back for next\ntime (small plug: Pocket).");
   print("\n\nSTART: run again");
   waitForKey(KEY_START);
 }
@@ -1212,7 +1304,7 @@ static void doWrite(bool testMode) {
   uiStage = 0;
 
   Cart c;
-  if (!connectAndRead(testMode, c)) {
+  if (!connectAndRead(testMode, c, false)) {
     keepFlash = false;
     return;
   }

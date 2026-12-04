@@ -10,7 +10,7 @@ set -e
 cd "$(dirname "$0")"
 ROOT=../..
 HOST=$ROOT/save-host/pocket-gba-save-dumper.gba
-UI=$(arm-none-eabi-nm "$ROOT"/save-host/pocket-gba-save-dumper.elf 2>/dev/null | awk '$3 == "uiStage" { print $1 }')
+UI=${UI:-$(arm-none-eabi-nm "$ROOT"/save-host/pocket-gba-save-dumper.elf 2>/dev/null | awk '$3 == "uiStage" { print $1 }')}
 if [ -z "$UI" ]; then
   echo "uiStage not found (build the save host first; needs arm-none-eabi-nm)"
   exit 2
