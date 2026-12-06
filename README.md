@@ -135,6 +135,19 @@ the old save again:
 
 SRAM and Flash 64 KiB writing are still emulator tested only.
 
+### Converting saves on the PC (new, emulator tested)
+
+`tools/save-convert.py` (Python, no extra packages) changes a save so it fits
+somewhere else, for example a Pokémon Emerald/Ruby/Sapphire/FireRed/LeafGreen
+save for a **reproduction cartridge with a 64 KiB chip** and back, the EEPROM
+byte order some emulators use, or a plain size change. It never changes the
+input file. Details and test results: `docs/SAVE-CONVERTER.md`.
+
+```
+python tools/save-convert.py info "Pokemon Emerald.sav"
+python tools/save-convert.py pokemon-to-64k "Pokemon Emerald.sav" "Emerald 64k.sav"
+```
+
 ## Why
 
 The openFPGA GBA core for the Pocket needs `gba_bios.bin`. That file is

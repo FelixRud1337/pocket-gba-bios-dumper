@@ -1,0 +1,47 @@
+diff --git a/src/gba/savedata.c b/src/gba/savedata.c
+index fdafa5b99..65ea1f85b 100644
+--- a/src/gba/savedata.c
++++ b/src/gba/savedata.c
+@@ -1,3 +1,4 @@
++#include <stdlib.h>
+ /* Copyright (c) 2013-2015 Jeffrey Pfau
+  *
+  * This Source Code Form is subject to the terms of the Mozilla Public
+@@ -265,6 +266,9 @@ void GBASavedataForceType(struct GBASavedata* savedata, enum GBASavedataType typ
+ }
+ 
+ void GBASavedataInitFlash(struct GBASavedata* savedata) {
++	if (getenv("REPRO64K")) {
++		savedata->type = GBA_SAVEDATA_FLASH512;
++	}
+ 	if (savedata->type == GBA_SAVEDATA_AUTODETECT) {
+ 		savedata->type = GBA_SAVEDATA_FLASH512;
+ 	}
+@@ -376,10 +380,14 @@ void GBASavedataInitSRAM512(struct GBASavedata* savedata) {
+ 
+ uint8_t GBASavedataReadFlash(struct GBASavedata* savedata, uint16_t address) {
+ 	if (savedata->command == FLASH_COMMAND_ID) {
+-		if (savedata->type == GBA_SAVEDATA_FLASH512) {
++		if (savedata->type == GBA_SAVEDATA_FLASH512 && !getenv("REPRO64K")) {
+ 			if (address < 2) {
+ 				return FLASH_PANASONIC_MN63F805MNP >> (address * 8);
+ 			}
++		} else if (savedata->type == GBA_SAVEDATA_FLASH512) {
++			if (address < 2) {
++				return FLASH_SANYO_LE26FV10N1TS >> (address * 8);
++			}
+ 		} else if (savedata->type == GBA_SAVEDATA_FLASH1M) {
+ 			if (address < 2) {
+ 				return FLASH_SANYO_LE26FV10N1TS >> (address * 8);
+@@ -758,6 +766,11 @@ void GBASavedataDeserialize(struct GBASavedata* savedata, const struct GBASerial
+ 
+ void _flashSwitchBank(struct GBASavedata* savedata, int bank) {
+ 	mLOG(GBA_SAVE, DEBUG, "Performing flash bank switch to bank %i", bank);
++	if (getenv("REPRO64K")) {
++		/* Simulated 64 KiB bootleg chip: the bank command is ignored, so bank 1 aliases bank 0. */
++		savedata->currentBank = savedata->data;
++		return;
++	}
+ 	if (bank > 0 && savedata->type == GBA_SAVEDATA_FLASH512) {
+ 		mLOG(GBA_SAVE, INFO, "Updating flash chip from 512kb to 1Mb");
+ 		savedata->type = GBA_SAVEDATA_FLASH1M;

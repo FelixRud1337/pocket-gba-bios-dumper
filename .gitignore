@@ -16,8 +16,12 @@ gba_bios.bin
 
 # mGBA link test
 test/mgba-link/work/
+test/save-convert/work/
 test/mgba-link/receiver/build_save*/
 
 # GBC boot ROM test: PC simulation output, extracted results
 gbc-test/test/work/
 gbc-test-results/
+
+# Python
+__pycache__/
