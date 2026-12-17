@@ -328,6 +328,37 @@ The Pocket checks every echo (it arrives with the next transfer). A page with
 a wrong echo is sent again from its start. One byte per transfer, so sending
 128 KiB takes about as long as reading it.
 
+### Fast write (payload v0.7.0)
+
+Used by the Pocket Link Tool core
+([pocket-link-tool-core](https://github.com/FelixRud1337/pocket-link-tool-core)).
+The cable stays as it is (small plug in the Pocket). In Normal mode the
+Pocket's SO reaches the GBA's SI (measured with `link-meter/`: Pocket -> GBA
+works at 2 MHz in this direction; only the way back is missing), so the
+Pocket can send the new save as the clock master:
+
+| Master sends (Multi-Play) | Slave puts into `SIOMLT_SEND` |
+|---|---|
+| `0xFA5B` (fast write) | `0xFA5B` (or `0xB0B0` if a write was already committed) |
+| `0x8800 \| page` (did page arrive?) | `0x8880 \| page` if all blocks of that 4 KiB page arrived, else `0x8800 \| page` |
+
+1. After the answer to `0xFA5B` has gone out (with the next transfer), the
+   payload switches to Normal mode, 32 bit, external clock, and listens
+   (`fastReceive()` in `fast.iwram.c`). The Pocket waits 50 ms.
+2. For every 1 KiB block: header `0xD47A0000 | block`, the data words (bytes
+   in memory order, word sent most significant bit first), then the CRC32 of
+   header + data. 5 us between words, 300 us between blocks (the payload
+   starts a clean word in that pause). At the end `0xE11DE11D`.
+3. The payload keeps every block whose CRC32 matches and goes back to
+   Multi-Play (after the end word, or 100 ms after the last word, or 150 ms
+   if nothing came at all). The Pocket waits 150 ms.
+4. The Pocket asks `0x8800 | page` for every page and sends the missing
+   pages the slow way (`0x9000`, `0x4000`, above). Then the CRC32 of the whole
+   save (`0xE000`) and COMMIT as before: the payload checks the whole save
+   again before it writes anything.
+
+128 KiB take under a second this way instead of about a minute.
+
 ## Tests
 
 - mGBA headless link test, all save types, a cartridge without save
