@@ -143,6 +143,7 @@ IWRAM_CODE u32 fastReceive(u8* dst, u32 size, u8* blockOk);
 static volatile u8 fwArm = 0;
 static u8 blockOk[SAVE_MAX / 1024];
 static volatile u8 pageOk[SAVE_MAX / PAGE_SIZE];
+static char fastLine[32] = "";   // result of the fast write, shown until the end
 
 // ===========================================================================
 // Small helpers
@@ -752,7 +753,7 @@ int main(void) {
   tte_init_se_default(0, BG_CBB(0) | BG_SBB(31));
   tte_erase_screen();
   tte_set_pos(0, 0);
-  tte_write("Save Dumper v0.7.0 payload\n\n");
+  tte_write("Save Dumper v0.7.1 payload\n\n");
 
   // Answer the Pocket right away ("busy"), so it knows the GBA is alive.
   R_RCNT = 0;
@@ -803,7 +804,7 @@ int main(void) {
       VBlankIntrWait();
     tte_erase_screen();
     tte_set_pos(0, 0);
-    tte_write("Save Dumper v0.7.0 payload\n\n");
+    tte_write("Save Dumper v0.7.1 payload\n\n");
   }
 
   R_WAITCNT = 0x4317;   // the usual game setting: faster ROM reads
@@ -889,7 +890,7 @@ int main(void) {
       fastShown = true;
       tte_erase_screen();
       tte_set_pos(0, 0);
-      tte_write("Save Dumper v0.7.0 payload\n\nFAST MODE\n\n");
+      tte_write("Save Dumper v0.7.1 payload\n\nFAST MODE\n\n");
       tte_write("1. Pull out both cable plugs.\n");
       tte_write("2. Turn the cable around:\n   SMALL (purple) plug into\n   THIS GBA, LARGE (grey)\n   plug into the Pocket.\n");
       tte_write("3. Press A on this GBA.\n\n");
@@ -904,7 +905,7 @@ int main(void) {
       fastShown = false;
       tte_erase_screen();
       tte_set_pos(0, 0);
-      tte_write("Save Dumper v0.7.0 payload\n\nNormal mode (no cable turn).\nSending...\n");
+      tte_write("Save Dumper v0.7.1 payload\n\nNormal mode (no cable turn).\nSending...\n");
     }
     if (fastShown && key_hit(KEY_A)) {
       // Multi-Play: SI reads 0 only on the device with the small plug.
@@ -956,12 +957,14 @@ int main(void) {
                    (char)('0' + good % 10), '\0'};
       char u[4] = {(char)('0' + (blocks / 100) % 10), (char)('0' + (blocks / 10) % 10),
                    (char)('0' + blocks % 10), '\0'};
+      char* f = fastLine;
+      const char* parts[5] = {"Fast: ", t, " of ", u, " KiB OK"};
+      for (int k = 0; k < 5; k++)
+        for (const char* c = parts[k]; *c; c++)
+          *f++ = *c;
+      *f = '\0';
       tte_set_pos(0, 8 * 17);
-      tte_write("Fast: ");
-      tte_write(t);
-      tte_write(" of ");
-      tte_write(u);
-      tte_write(" KiB OK");
+      tte_write(fastLine);
       lastShown = 0xFFFFFFFF;
     }
     if (helloSeen && !helloShown) {
@@ -1000,7 +1003,7 @@ int main(void) {
       u32 crc = ~crcUpdate(0xFFFFFFFF, &served[INFO_SIZE], size);
       tte_erase_screen();
       tte_set_pos(0, 0);
-      tte_write("Save Dumper v0.7.0 payload\n\nGame: ");
+      tte_write("Save Dumper v0.7.1 payload\n\nGame: ");
       tte_write(title);
       tte_write("\nSave: ");
       tte_write(typeName(type));
@@ -1008,6 +1011,10 @@ int main(void) {
       hex32(hex, crc);
       tte_write("\n\nNew save CRC32: ");
       tte_write(hex);
+      if (fastLine[0]) {
+        tte_write("\n");
+        tte_write(fastLine);
+      }
       if (!size || !canWrite(type)) {
         wState = WS_UNSUPPORTED;
         tte_write("\n\nThis save memory cannot\nbe written. Nothing changed.");
