@@ -753,7 +753,7 @@ int main(void) {
   tte_init_se_default(0, BG_CBB(0) | BG_SBB(31));
   tte_erase_screen();
   tte_set_pos(0, 0);
-  tte_write("Save Dumper v0.7.1 payload\n\n");
+  tte_write("Save Dumper v0.7.2 payload\n\n");
 
   // Answer the Pocket right away ("busy"), so it knows the GBA is alive.
   R_RCNT = 0;
@@ -804,7 +804,7 @@ int main(void) {
       VBlankIntrWait();
     tte_erase_screen();
     tte_set_pos(0, 0);
-    tte_write("Save Dumper v0.7.1 payload\n\n");
+    tte_write("Save Dumper v0.7.2 payload\n\n");
   }
 
   R_WAITCNT = 0x4317;   // the usual game setting: faster ROM reads
@@ -890,7 +890,7 @@ int main(void) {
       fastShown = true;
       tte_erase_screen();
       tte_set_pos(0, 0);
-      tte_write("Save Dumper v0.7.1 payload\n\nFAST MODE\n\n");
+      tte_write("Save Dumper v0.7.2 payload\n\nFAST MODE\n\n");
       tte_write("1. Pull out both cable plugs.\n");
       tte_write("2. Turn the cable around:\n   SMALL (purple) plug into\n   THIS GBA, LARGE (grey)\n   plug into the Pocket.\n");
       tte_write("3. Press A on this GBA.\n\n");
@@ -905,7 +905,7 @@ int main(void) {
       fastShown = false;
       tte_erase_screen();
       tte_set_pos(0, 0);
-      tte_write("Save Dumper v0.7.1 payload\n\nNormal mode (no cable turn).\nSending...\n");
+      tte_write("Save Dumper v0.7.2 payload\n\nNormal mode (no cable turn).\nSending...\n");
     }
     if (fastShown && key_hit(KEY_A)) {
       // Multi-Play: SI reads 0 only on the device with the small plug.
@@ -1003,7 +1003,7 @@ int main(void) {
       u32 crc = ~crcUpdate(0xFFFFFFFF, &served[INFO_SIZE], size);
       tte_erase_screen();
       tte_set_pos(0, 0);
-      tte_write("Save Dumper v0.7.1 payload\n\nGame: ");
+      tte_write("Save Dumper v0.7.2 payload\n\nGame: ");
       tte_write(title);
       tte_write("\nSave: ");
       tte_write(typeName(type));
