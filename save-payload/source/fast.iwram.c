@@ -98,7 +98,6 @@ void fastSend(const u8* data, u32 size, const u32* blockCrc) {
 #define NORMAL32_SLAVE   0x1000      // 32 bit, external clock (the Pocket's)
 
 static u32 crcTab[256];
-static u32 rxBuf[FAST_BLOCK / 4];
 
 static void crcTabInit(void) {
   for (u32 i = 0; i < 256; i++) {
@@ -125,7 +124,11 @@ static void armSlave(void) {
 }
 
 // dst: where the save goes (4-byte aligned), size bytes.
-// blockOk[b] is set to 1 for every block whose CRC matched.
+// blockOk[b] is set to 1 for every block whose CRC matched. The words go
+// straight to dst: copying a finished block took about as long as the 300 us
+// pause (v0.7.0, v0.7.1), so the next block header got lost and only every
+// second block arrived. A damaged block leaves wrong bytes in dst; the Pocket
+// sends its page again, and the whole save is checked before writing.
 // Returns the number of good blocks. Interrupts must be off.
 u32 fastReceive(u8* dst, u32 size, u8* blockOk) {
   R_TM0C = 0;
@@ -138,6 +141,7 @@ u32 fastReceive(u8* dst, u32 size, u8* blockOk) {
 
   u32 blocks = (size + FAST_BLOCK - 1) / FAST_BLOCK;
   u32 good = 0, state = 0, b = 0, n = 0, len = 0, crc = 0;
+  u32* d = (u32*)dst;
   bool any = false, rearmed = true;
   R_RCNT = 0;
   armSlave();
@@ -157,24 +161,23 @@ u32 fastReceive(u8* dst, u32 size, u8* blockOk) {
           u32 rest = size - b * FAST_BLOCK;
           len = (rest < FAST_BLOCK ? rest : FAST_BLOCK) / 4;
           n = 0;
+          d = (u32*)(dst + b * FAST_BLOCK);
+          if (blockOk[b]) {   // will be overwritten, so it counts again
+            blockOk[b] = 0;
+            good--;
+          }
           crc = crcWord(0xFFFFFFFF, w);
           state = 1;
         }
       } else if (state == 1) {
-        rxBuf[n++] = w;
+        d[n++] = w;
         crc = crcWord(crc, w);
         if (n == len)
           state = 2;
       } else {
-        // CRC word. The copy runs in the 300 us pause after the block.
         if (~crc == w) {
-          u32* d = (u32*)(dst + b * FAST_BLOCK);
-          for (u32 i = 0; i < len; i++)
-            d[i] = rxBuf[i];
-          if (!blockOk[b]) {
-            blockOk[b] = 1;
-            good++;
-          }
+          blockOk[b] = 1;
+          good++;
         }
         state = 0;
       }

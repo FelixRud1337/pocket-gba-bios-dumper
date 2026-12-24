@@ -359,6 +359,11 @@ Pocket can send the new save as the clock master:
 
 128 KiB take under a second this way instead of about a minute.
 
+Payload v0.7.0 and v0.7.1 copied each block after its CRC32, which took about as
+long as the pause, so every second block was lost and sent the slow way (seen on
+hardware: `Fast: 004 of 008 KiB OK`). Since v0.7.2 the words go straight to
+their place.
+
 ## Tests
 
 - mGBA headless link test, all save types, a cartridge without save
