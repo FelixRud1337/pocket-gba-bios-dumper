@@ -364,6 +364,20 @@ long as the pause, so every second block was lost and sent the slow way (seen on
 hardware: `Fast: 004 of 008 KiB OK`). Since v0.7.2 the words go straight to
 their place.
 
+### Screens of the payload (v0.8.0)
+
+The GBA shows a title bar, one window and a line at the bottom
+(`save-payload/source/ui.c`): the game with its save memory, the CRC32, what
+is happening now with a progress bar, and what to do next. The screens are
+drawn into the bitmap of video mode 3, with interrupts on, so the link keeps
+answering. Font and cartridge picture (`ui_data.h`) are drawn by hand.
+
+`make UI_TITLE="..." UI_TAG="..."` changes the two texts of the title bar,
+for programs that send this payload under their own name.
+
+The program got smaller (about 17 KB instead of 20 KB), because it no longer
+needs the text engine of libtonc. The protocol is the same as in v0.7.2.
+
 ## Tests
 
 - mGBA headless link test, all save types, a cartridge without save

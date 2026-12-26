@@ -23,6 +23,8 @@
 
 #include <tonc.h>
 
+#include "ui.h"
+
 // --- Protocol (must match save-host/source/main.cpp) ------------------------
 #define CMD_HELLO   0xC0DE
 #define RPL_HELLO   0xB5A7   // differs from the BIOS dumper on purpose
@@ -143,7 +145,7 @@ IWRAM_CODE u32 fastReceive(u8* dst, u32 size, u8* blockOk);
 static volatile u8 fwArm = 0;
 static u8 blockOk[SAVE_MAX / 1024];
 static volatile u8 pageOk[SAVE_MAX / PAGE_SIZE];
-static char fastLine[32] = "";   // result of the fast write, shown until the end
+static char fastLine[16] = "";   // result of the fast write, shown until the end
 
 // ===========================================================================
 // Small helpers
@@ -586,6 +588,7 @@ static bool canWrite(int type) {
 static void setProgress(u32 done_, u32 total) {
   u32 pct = done_ * 100 / total;
   wState = (u8)(pct > 100 ? 100 : pct);
+  uiBar(pct);
 }
 
 // Writes `size` bytes from src. Returns a WS_ code.
@@ -740,7 +743,19 @@ static const char* typeName(int type) {
     case SAVE_EEPROM_8K: return "EEPROM 8 KB";
     case SAVE_SRAM_64K: return "SRAM 64 KB";
   }
-  return "none found";
+  return "No save memory";
+}
+
+static void showCrc(u32 crc) {
+  char hex[9];
+  hex32(hex, crc);
+  uiText(COL_1, ROW_SAVE, "Save", MUTED);
+  uiText(uiText(COL_2, ROW_SAVE, hex, INK) + 9, ROW_SAVE, "CRC32", MUTED);
+}
+
+static void showReads(bool same) {
+  uiText(COL_1, ROW_CHECK, "Check", MUTED);
+  uiText(COL_2, ROW_CHECK, same ? "Read twice, both the same" : "The two reads differ!", same ? GREEN : RED);
 }
 
 int main(void) {
@@ -749,12 +764,6 @@ int main(void) {
   irq_init(isr_master_nest);
   irq_add(II_VBLANK, NULL);
 
-  REG_DISPCNT = DCNT_MODE0 | DCNT_BG0;
-  tte_init_se_default(0, BG_CBB(0) | BG_SBB(31));
-  tte_erase_screen();
-  tte_set_pos(0, 0);
-  tte_write("Save Dumper v0.7.2 payload\n\n");
-
   // Answer the Pocket right away ("busy"), so it knows the GBA is alive.
   R_RCNT = 0;
   R_SIOCNT = SIOCNT_MULTI | SIOCNT_115200;
@@ -762,26 +771,42 @@ int main(void) {
   irq_set(II_SERIAL, serialIsr, 0);   // slot 0 = highest priority
   R_SIOCNT = SIOCNT_MULTI | SIOCNT_115200 | SIOCNT_IRQ;
 
+  uiInit();
+  uiScreen("Please wait");
+
   // Wait for a cartridge. Recommended: insert it BEFORE switching the GBA on
   // and hold START + SELECT while switching on (no hot swap needed).
   bool headerOk = cartHeaderOk();
   if (!headerOk) {
-    tte_write("No cartridge found.\n\nSwitch the GBA off, insert\nthe cartridge, then hold\nSTART + SELECT while\nswitching it on.\n");
+    uiFoot("No cartridge");
+    uiText(COL_1, 38, "No cartridge found.", RED);
+    uiText(COL_1, 54, "Switch the GBA off, put the game in.", INK);
+    uiText(COL_1, 67, "Then hold START and SELECT and", INK);
+    uiText(COL_1, 80, "switch the GBA on.", INK);
     // Diagnostics: show what the GBA actually reads from the cartridge bus.
     // Without a cartridge ("open bus") the halfwords count up (0x0050,
     // 0x0051, ... at 0xA0); with a cartridge the title and code appear.
     u32 frame = 0;
+    u32 before[4] = {0, 0, 0, 0};
     while (!headerOk) {
       VBlankIntrWait();
       headerOk = cartHeaderOk();
       if (frame++ % 30 == 0) {
-        char hex[9];
-        tte_set_pos(0, 8 * 11);
-        tte_write("Read at 0xA0:\n");
+        u32 now[4];
+        bool changed = false;
         for (int i = 0; i < 4; i++) {
-          hex32(hex, ROM32[(0xA0 >> 2) + i]);
-          tte_write(hex);
-          tte_write(i == 3 ? "\n" : " ");
+          now[i] = ROM32[(0xA0 >> 2) + i];
+          changed |= frame == 1 || now[i] != before[i];
+          before[i] = now[i];
+        }
+        if (!changed)
+          continue;
+        char hex[9];
+        uiClear(94, 132);
+        int x = uiText(COL_1, 96, "Read at 0xA0: ", MUTED);
+        for (int i = 0; i < 4; i++) {
+          hex32(hex, now[i]);
+          x = uiText(i == 1 ? COL_1 : x, i ? 108 : 96, hex, MUTED) + 4;
         }
         char t[17];
         for (int i = 0; i < 16; i++) {
@@ -789,22 +814,18 @@ int main(void) {
           t[i] = (ch >= 0x20 && ch <= 0x7E) ? (char)ch : '.';
         }
         t[16] = '\0';
-        tte_write(t);
         u8 sum = 0;
         for (u32 i = 0xA0; i <= 0xBC; i++)
           sum += ROM8[i];
         hex32(hex, ((u32)ROM8[0xB2] << 16) | ((u32)ROM8[0xBD] << 8) | (u8)(0 - (0x19 + sum)));
-        tte_write("\nB2/BD/sum: ");
-        tte_write(&hex[2]);
-        tte_write("  ");
+        uiText(COL_1, ROW_2, t, MUTED);
+        uiText(170, ROW_2, &hex[2], MUTED);   // B2, BD, checksum
       }
     }
     // Give the contacts a moment to settle.
     for (int f = 0; f < 60; f++)
       VBlankIntrWait();
-    tte_erase_screen();
-    tte_set_pos(0, 0);
-    tte_write("Save Dumper v0.7.2 payload\n\n");
+    uiScreen("Please wait");
   }
 
   R_WAITCNT = 0x4317;   // the usual game setting: faster ROM reads
@@ -826,12 +847,7 @@ int main(void) {
     title[i] = (ch >= 0x20 && ch <= 0x7E) ? (char)ch : ' ';
   }
   title[12] = '\0';
-  char code[5] = {(char)info[32], (char)info[33], (char)info[34], (char)info[35], '\0'};
-  tte_write("Game: ");
-  tte_write(title);
-  tte_write("\nCode: ");
-  tte_write(code);
-  tte_write("\n\nSearching save type...\n");
+  uiGame(title, "Looking for the save");
 
   u32 rsize = romSize();
   put32(&info[16], rsize);
@@ -851,50 +867,47 @@ int main(void) {
   info[4] = (u8)type;
   put32(&info[8], size);
 
-  tte_write("Save: ");
-  tte_write(typeName(type));
+  uiGame(title, typeName(type));
   if (chipClass == CHIP_SRAM_REPRO)
-    tte_write("\n(reproduction cartridge:\n SRAM instead of Flash)");
+    uiText(COL_1, ROW_NOTE, "Reproduction cartridge with SRAM", MUTED);
   else if (chipClass == CHIP_FLASH_UNKNOWN)
-    tte_write("\n(unknown Flash chip)");
-  tte_write("\n");
+    uiText(COL_1, ROW_NOTE, "Unknown Flash chip", MUTED);
 
   u32 crc = 0;
   bool same = true;
   if (size) {
-    tte_write("Reading (2x)...\n");
+    uiLines("Reading the save", INK, "Two times, to be safe.", MUTED);
     readSave(type, &served[INFO_SIZE], size);
     crc = ~crcUpdate(0xFFFFFFFF, &served[INFO_SIZE], size);
     u32 crc2 = readSaveCrc(type, size);
     same = crc == crc2;
-    char hex[9];
-    hex32(hex, crc);
-    tte_write("CRC32: ");
-    tte_write(hex);
-    tte_write(same ? "\nBoth reads identical.\n" : "\nREADS DIFFER! Check the\ncartridge contacts.\n");
+    showCrc(crc);
+    showReads(same);
   }
   info[5] = same ? 1 : 0;
   put32(&info[12], crc);
 
   servedSize = INFO_SIZE + size;   // from now on HELLO is answered with READY
-  tte_write("\nWaiting for Pocket...\n");
+  if (!size)
+    uiLines("No game save found.", RED, "Look at the Pocket now.", MUTED);
+  else if (!same)
+    uiLines("Please clean the contacts.", RED, "Look at the Pocket now.", MUTED);
+  else
+    uiLines("Everything is ready.", INK, "Look at the Pocket now.", MUTED);
+  uiFoot("Waiting for the Pocket");
 
   bool helloShown = false;
   bool fastShown = false;
-  u32 lastShown = 0xFFFFFFFF;
+  int barShows = 0;   // 1 = sending, 2 = receiving
   static u32 blockCrc[SAVE_MAX / 1024];
   while (true) {
     VBlankIntrWait();
     key_poll();
     if (fastRequested && !fastShown) {
       fastShown = true;
-      tte_erase_screen();
-      tte_set_pos(0, 0);
-      tte_write("Save Dumper v0.7.2 payload\n\nFAST MODE\n\n");
-      tte_write("1. Pull out both cable plugs.\n");
-      tte_write("2. Turn the cable around:\n   SMALL (purple) plug into\n   THIS GBA, LARGE (grey)\n   plug into the Pocket.\n");
-      tte_write("3. Press A on this GBA.\n\n");
-      tte_write("(Both stay switched on.)\n");
+      uiScreen("");
+      uiTurn();
+      uiFootA("Cable is turned");
       for (u32 b = 0; b * 1024 < size; b++) {
         u32 len = size - b * 1024 < 1024 ? size - b * 1024 : 1024;
         blockCrc[b] = ~crcUpdate(0xFFFFFFFF, &served[INFO_SIZE + b * 1024], len);
@@ -903,25 +916,28 @@ int main(void) {
     if (fastShown && !fastRequested) {
       // The Pocket asked for a page: it chose the normal (slow) way.
       fastShown = false;
-      tte_erase_screen();
-      tte_set_pos(0, 0);
-      tte_write("Save Dumper v0.7.2 payload\n\nNormal mode (no cable turn).\nSending...\n");
+      uiScreen("Connected");
+      uiGame(title, typeName(type));
+      showCrc(crc);
+      showReads(same);
+      barShows = 0;
     }
     if (fastShown && key_hit(KEY_A)) {
       // Multi-Play: SI reads 0 only on the device with the small plug.
       if ((R_SIOCNT & 0x0004) && !fastSkipPlugCheck) {
-        tte_set_pos(0, 8 * 14);
-        tte_write("The SMALL plug is not in\nthis GBA yet. Turn the cable\naround, then press A again.");
+        uiClear(116, 134);
+        uiText(COL_1, ROW_2, "The small plug is not in this GBA.", RED);
       } else {
         REG_IE &= ~IRQ_SERIAL;
         R_SIOCNT = 0;
-        tte_set_pos(0, 8 * 14);
-        tte_write("Sending (3 times)...          \n                              \n                              ");
+        uiScreen("Please wait");
+        uiGame(title, typeName(type));
+        uiLines("Sending the save", INK, "Three times, to be safe.", MUTED);
         REG_IME = 0;
         fastSend(&served[INFO_SIZE], size, blockCrc);
         REG_IME = 1;
-        tte_set_pos(0, 8 * 14);
-        tte_write("Sent. Check the Pocket.       \nYou can switch off this GBA.  \n                              ");
+        uiLines("Sent. Look at the Pocket now.", GREEN, "You can switch off this GBA.", INK);
+        uiFoot("Finished");
         while (true)
           VBlankIntrWait();
       }
@@ -929,8 +945,9 @@ int main(void) {
     if (fwArm == 2) {
       // Fast write: listen in Normal mode, then back to Multi-Play
       fwArm = 0;
-      tte_set_pos(0, 8 * 17);
-      tte_write("Receiving (fast)...    ");
+      // (little to draw: the Pocket starts to send after 50 ms)
+      uiClear(ROW_1, 134);
+      uiText(COL_1, ROW_1, "Receiving the new save", INK);
       REG_IE &= ~IRQ_SERIAL;
       REG_IME = 0;
       R_SIOCNT = 0;
@@ -958,95 +975,76 @@ int main(void) {
       char u[4] = {(char)('0' + (blocks / 100) % 10), (char)('0' + (blocks / 10) % 10),
                    (char)('0' + blocks % 10), '\0'};
       char* f = fastLine;
-      const char* parts[5] = {"Fast: ", t, " of ", u, " KiB OK"};
-      for (int k = 0; k < 5; k++)
+      const char* parts[4] = {t, " of ", u, " KB"};
+      for (int k = 0; k < 4; k++)
         for (const char* c = parts[k]; *c; c++)
           *f++ = *c;
       *f = '\0';
-      tte_set_pos(0, 8 * 17);
-      tte_write(fastLine);
-      lastShown = 0xFFFFFFFF;
+      barShows = 0;
     }
     if (helloSeen && !helloShown) {
-      tte_write("Connected. Sending...\n");
+      uiFoot("Connected");
       helloShown = true;
     }
-    if (wStarted && !commitRequested) {
-      u32 pct = (wPage * PAGE_SIZE + wPos) * 100 / (size ? size : 1);
-      if (pct > 100)
-        pct = 100;
-      if (pct + 1000 != lastShown) {
-        tte_set_pos(0, 8 * 15);
-        tte_write("Receiving new save: ");
-        char p[4] = {(char)('0' + (pct / 100) % 10), (char)('0' + (pct / 10) % 10),
-                     (char)('0' + pct % 10), '\0'};
-        tte_write(p);
-        tte_write("%");
-        lastShown = pct + 1000;
+    // Progress of a transfer byte by byte
+    bool receiving = wStarted && !commitRequested && (wPage || wPos);
+    if (receiving || (helloShown && !done && !wStarted && !fastShown && lastRequest >= INFO_SIZE)) {
+      int what = receiving ? 2 : 1;
+      if (barShows != what) {
+        uiClear(ROW_1 - 4, 134);
+        uiBarStart(ROW_1, receiving ? "Receiving the new save" : "Sending the save");
+        barShows = what;
       }
-    } else if (helloShown && !done && !wStarted) {
-      u32 pct = (lastRequest + 1) * 100 / servedSize;
-      if (pct > 100)
-        pct = 100;
-      if (pct != lastShown) {
-        tte_set_pos(0, 8 * 14);
-        tte_write("Progress: ");
-        char p[4] = {(char)('0' + (pct / 100) % 10), (char)('0' + (pct / 10) % 10),
-                     (char)('0' + pct % 10), '\0'};
-        tte_write(p);
-        tte_write("%");
-        lastShown = pct;
-      }
+      uiBar(receiving ? (wPage * PAGE_SIZE + wPos) * 100 / (size ? size : 1)
+                      : (lastRequest + 1) * 100 / servedSize);
     }
     if (commitRequested && wState == WS_IDLE) {
       // The host confirmed: the user pressed the write keys on the Pocket.
-      u32 crc = ~crcUpdate(0xFFFFFFFF, &served[INFO_SIZE], size);
-      tte_erase_screen();
-      tte_set_pos(0, 0);
-      tte_write("Save Dumper v0.7.2 payload\n\nGame: ");
-      tte_write(title);
-      tte_write("\nSave: ");
-      tte_write(typeName(type));
-      char hex[9];
-      hex32(hex, crc);
-      tte_write("\n\nNew save CRC32: ");
-      tte_write(hex);
-      if (fastLine[0]) {
-        tte_write("\n");
-        tte_write(fastLine);
-      }
+      u32 crcNew = ~crcUpdate(0xFFFFFFFF, &served[INFO_SIZE], size);
+      const char* result;
+      uiScreen("Please wait");
+      uiGame(title, typeName(type));
       if (!size || !canWrite(type)) {
         wState = WS_UNSUPPORTED;
-        tte_write("\n\nThis save memory cannot\nbe written. Nothing changed.");
-      } else if (crc != wCrc) {
+        result = "This memory is not writable.";
+      } else if (crcNew != wCrc) {
         wState = WS_CRC;
-        tte_write("\n\nCRC does not match what the\nPocket sent. Nothing changed.");
+        result = "The save arrived damaged.";
       } else {
         wState = 0;
-        tte_write("\n\nWRITING - do not switch off\nand do not touch the\ncartridge!\n");
+        uiLines("Do not switch off.", RED, "Do not touch the cartridge.", RED);
+        uiBarStart(70, "Writing the cartridge");
         u8 r = writeSave(type, &served[INFO_SIZE], size);
         if (r == WS_OK) {
-          tte_write("Checking...\n");
+          uiBarStart(70, "Checking the cartridge");
+          uiBar(100);
           wState = 100;
           r = verifySave(type, &served[INFO_SIZE], size) ? WS_OK : WS_VERIFY;
         }
         wState = r;
-        tte_write(r == WS_OK ? "\nWritten and checked: OK.\n"
-                  : r == WS_ERASE ? "\nERASE FAILED!\n"
-                  : r == WS_PROGRAM ? "\nWRITE FAILED!\n"
-                  : "\nCHECK FAILED: the save on\nthe cartridge is different!\n");
+        result = r == WS_OK        ? "Written and checked: OK"
+                 : r == WS_ERASE   ? "Erasing failed."
+                 : r == WS_PROGRAM ? "Writing failed."
+                                   : "The cartridge is different.";
       }
-      tte_write("\nSee the Pocket for details.");
+      bool ok = wState == WS_OK;
+      uiClear(62, 134);
+      showCrc(crcNew);
+      uiText(COL_1, ROW_CHECK, "Check", MUTED);
+      uiText(COL_2, ROW_CHECK, result, ok ? GREEN : RED);
+      if (fastLine[0])
+        uiText(uiText(COL_1, ROW_NOTE, "Fast transfer: ", MUTED), ROW_NOTE, fastLine, MUTED);
+      uiLines(ok ? "Done!" : wState == WS_CRC || wState == WS_UNSUPPORTED ? "Nothing was changed." : "It did not work.",
+              ok ? GREEN : RED, "Look at the Pocket now.", INK);
+      uiFoot("Finished");
     }
     if (done && commitRequested) {
       while (true)
         VBlankIntrWait();
     }
     if (done) {
-      tte_set_pos(0, 8 * 14);
-      tte_write("Progress: 100%");
-      tte_set_pos(0, 8 * 16);
-      tte_write("Done! Check the Pocket.\nYou can switch off this GBA.");
+      uiLines("Done! Look at the Pocket now.", GREEN, "You can switch off this GBA.", INK);
+      uiFoot("Finished");
       while (true)
         VBlankIntrWait();
     }

@@ -95,7 +95,7 @@ reads**. It never changes the save on the cartridge.
 3. On the GBA, **hold START + SELECT** while switching it on. This way the GBA
    doesn't start the game but waits for the Pocket.
 4. The GBA shows the game and the save type, and reads the save twice
-   ("Both reads identical"):
+   ("Read twice, both the same"; the photo shows an older version):
 
    ![GBA SP with Save Dumper v0.4.1: Pokémon Emerald, Flash 128 KB, CRC32 AFB8B2FF](images/save-dump-gba-sp-payload.jpg)
 
