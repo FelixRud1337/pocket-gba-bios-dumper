@@ -22,6 +22,13 @@ CFLAGS	:=	-g -Wall -O2 \
 		-mcpu=arm7tdmi -mtune=arm7tdmi \
 		$(ARCH)
 CFLAGS	+=	$(INCLUDE)
+# Title bar of the program: make UI_TITLE="..." UI_TAG="..." (see source/ui.c)
+ifneq ($(strip $(UI_TITLE)),)
+CFLAGS	+=	-DUI_TITLE='"$(UI_TITLE)"'
+endif
+ifneq ($(strip $(UI_TAG)),)
+CFLAGS	+=	-DUI_TAG='"$(UI_TAG)"'
+endif
 CXXFLAGS	:=	$(CFLAGS) -fno-rtti -fno-exceptions
 ASFLAGS	:=	-g $(ARCH)
 LDFLAGS	=	-g $(ARCH) -Wl,-Map,$(notdir $*.map)
