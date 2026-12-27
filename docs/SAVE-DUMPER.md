@@ -364,6 +364,32 @@ long as the pause, so every second block was lost and sent the slow way (seen on
 hardware: `Fast: 004 of 008 KiB OK`). Since v0.7.2 the words go straight to
 their place.
 
+### Cartridge check (payload v0.9.0)
+
+Used by the Pocket Link Tool core: is this cartridge an original or a copy?
+It runs only when the master asks for it.
+
+| Master sends | Slave puts into `SIOMLT_SEND` |
+|---|---|
+| `0xE800` | `0xE800 \| result`; 0 until the check is done, then bit 7 is set |
+
+| Bit | Sign |
+|---|---|
+| 0 | The chip with the game answers to Flash commands, so it can be rewritten. Originals use a mask ROM, which ignores them. |
+| 1 | The logo in the cartridge header is not the usual one (only its CRC32 is in the payload). |
+| 2 | The save memory is not what the game expects: SRAM instead of Flash, a Flash chip of the wrong size, or no EEPROM. |
+| 3 | No save memory found, or an unknown Flash chip. This is no sign of a copy. |
+
+For bit 0 (`cartcheck.c`) the payload sends the ID command (`AA 55 90`, also
+with the data lines D0 and D1 swapped, as many reproductions have them) and the
+CFI query (`98`), looks whether the game data changes, and switches back with
+`F0` / `FF`. Each has to work twice. Nothing is erased or programmed, and the
+addresses of the clock registers (`0xC4`..`0xC8`) are never written.
+
+A copy with a mask ROM, or one that hides its Flash chip, is not found. So the
+result is "no signs of a copy", never a proof that a cartridge is genuine.
+`test/cartcheck/test.c` tests the check with models of the chips.
+
 ### Screens of the payload (v0.8.0)
 
 The GBA shows a title bar, one window and a line at the bottom

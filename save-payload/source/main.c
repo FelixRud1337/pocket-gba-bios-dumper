@@ -16,6 +16,9 @@
 // on the Pocket). The host has a backup of the old save at that point.
 // After writing, the save is read back and compared.
 //
+// The cartridge check (only when the host asks for it) sends "who are you"
+// commands to the chip with the game, see cartcheck.c.
+//
 // Save type detection (ID strings in the ROM), the EEPROM read packets and the
 // EEPROM size test follow FIX94's gba-link-cable-dumper, libSave.c (MIT,
 // https://github.com/FIX94/gba-link-cable-dumper, originally SendSave by
@@ -23,6 +26,7 @@
 
 #include <tonc.h>
 
+#include "cartcheck.h"
 #include "ui.h"
 
 // --- Protocol (must match save-host/source/main.cpp) ------------------------
@@ -52,6 +56,14 @@
 #define CMD_FWRITE  0xFA5B   // answer: same value; then we listen in Normal mode
 #define CMD_FQUERY  0x8800   // 0x8800 | page: did page arrive complete?
 #define RPL_FQ_OK   0x0080   // answer 0x8800 | page, | 0x80 if it did
+// Cartridge check (v0.9.0): is it a copy? Answer 0xE800 | result, result = 0
+// until the check is done
+#define CMD_CHECK   0xE800
+#define CHECK_DONE  0x80
+#define CHECK_ROM   0x01     // the game is on a chip that can be rewritten
+#define CHECK_LOGO  0x02     // the logo in the header is not the usual one
+#define CHECK_SAVE  0x04     // the save memory is not what the game expects
+#define CHECK_NOSAVE 0x08    // no save memory found, or a Flash chip we do not know
 
 // Write state (low byte of RPL_STATUS). 0..100 = progress in percent.
 #define WS_IDLE        0xF0   // nothing written (yet)
@@ -130,6 +142,9 @@ static volatile bool wStarted = false;
 static volatile u32 wCrc = 0;          // CRC32 announced by the host
 static volatile bool commitRequested = false;
 static volatile u8 wState = WS_IDLE;
+
+static volatile bool checkRequested = false;
+static volatile u8 checkResult = 0;
 
 // Fast mode: set when the host asks for it, cleared by the next page request
 static volatile bool fastRequested = false;
@@ -301,6 +316,30 @@ static u32 eepromSizeTest(void) {
         return SAVE_EEPROM_8K;
   }
   return SAVE_EEPROM_512;
+}
+
+// Is there something else (SRAM, the game itself, nothing) where the game
+// expects its EEPROM? An EEPROM needs a read request to show a block, without
+// one it answers with ones. Anything else shows the same bits every time.
+static bool eepromMissing(int type) {
+  u32 bits = type == SAVE_EEPROM_512 ? 6 : 14;
+  u8 a[8], b[8];
+  u16 raw[68];
+  bool ones = true;
+  eepromReadBlock(0, bits, a);
+  eepromReadBlock(1, bits, b);
+  u32 ime = REG_IME;
+  REG_IME = 0;
+  eepromDma((const void*)EEPROM_ADDR, raw, 68);
+  REG_IME = ime;
+  for (int i = 0; i < 64; i++) {
+    int bit = raw[4 + i] & 1;
+    int shift = 7 - (i & 7);
+    if (bit != ((a[i >> 3] >> shift) & 1) || bit != ((b[i >> 3] >> shift) & 1))
+      return false;
+    ones &= bit;
+  }
+  return !ones;
 }
 
 // EEPROM write: request "1 0" + address + 64 data bits MSB first + "0".
@@ -729,9 +768,42 @@ static void serialIsr(void) {
     R_SIOMLT_SEND = (u16)(RPL_STATUS | wState);
   } else if (req == CMD_STATUS) {
     R_SIOMLT_SEND = (u16)(RPL_STATUS | wState);
+  } else if (req == CMD_CHECK) {
+    if (size)
+      checkRequested = true;
+    R_SIOMLT_SEND = (u16)(CMD_CHECK | checkResult);
   } else {
     R_SIOMLT_SEND = RPL_IDLE;
   }
+}
+
+// Signs of a copy, see CHECK_...
+static u8 checkCartridge(int type) {
+  u8 r = CHECK_DONE;
+  u32 ime = REG_IME;
+  REG_IME = 0;
+  if (romIsRewritable())
+    r |= CHECK_ROM;
+  REG_IME = ime;
+  if (!logoOk())
+    r |= CHECK_LOGO;
+  if (type == SAVE_NONE || chipClass == CHIP_FLASH_UNKNOWN)
+    r |= CHECK_NOSAVE;
+  else if (chipClass == CHIP_SRAM_REPRO ||
+           (chipClass == CHIP_FLASH && flashChipSize(flashMfg, flashDev) != saveSizeOf(type)) ||
+           ((type == SAVE_EEPROM_512 || type == SAVE_EEPROM_8K) && eepromMissing(type)))
+    r |= CHECK_SAVE;
+  return r;
+}
+
+// Number without leading zeros, returns the end
+static char* putNumber(char* p, u32 n) {
+  if (n >= 100)
+    *p++ = (char)('0' + (n / 100) % 10);
+  if (n >= 10)
+    *p++ = (char)('0' + (n / 10) % 10);
+  *p++ = (char)('0' + n % 10);
+  return p;
 }
 
 static const char* typeName(int type) {
@@ -970,21 +1042,26 @@ int main(void) {
       REG_IF = IRQ_SERIAL;
       REG_IE |= IRQ_SERIAL;
       REG_IME = 1;
-      char t[4] = {(char)('0' + (good / 100) % 10), (char)('0' + (good / 10) % 10),
-                   (char)('0' + good % 10), '\0'};
-      char u[4] = {(char)('0' + (blocks / 100) % 10), (char)('0' + (blocks / 10) % 10),
-                   (char)('0' + blocks % 10), '\0'};
-      char* f = fastLine;
-      const char* parts[4] = {t, " of ", u, " KB"};
-      for (int k = 0; k < 4; k++)
-        for (const char* c = parts[k]; *c; c++)
-          *f++ = *c;
+      char* f = putNumber(fastLine, good);
+      for (const char* c = " of "; *c; c++)
+        *f++ = *c;
+      f = putNumber(f, blocks);
+      for (const char* c = " KB"; *c; c++)
+        *f++ = *c;
       *f = '\0';
       barShows = 0;
     }
     if (helloSeen && !helloShown) {
       uiFoot("Connected");
       helloShown = true;
+    }
+    if (checkRequested && !checkResult) {
+      u8 r = checkCartridge(type);
+      bool copy = r & (CHECK_ROM | CHECK_LOGO | CHECK_SAVE);
+      uiLines(copy ? "This is probably a copy." : "No signs of a copy found.", copy ? RED : GREEN,
+              "Look at the Pocket now.", INK);
+      uiFoot("Finished");
+      checkResult = r;
     }
     // Progress of a transfer byte by byte
     bool receiving = wStarted && !commitRequested && (wPage || wPos);
