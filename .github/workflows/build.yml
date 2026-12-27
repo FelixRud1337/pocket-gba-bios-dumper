@@ -43,3 +43,13 @@ jobs:
 
       - name: GBC boot ROM test - simulate the Game Boy program (screen output)
         run: sh gbc-test/test/run-sim-test.sh
+
+  cartcheck-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Cartridge check - test with models of the game chips
+        run: |
+          cc -Wall -Wextra -o /tmp/cartcheck test/cartcheck/test.c
+          /tmp/cartcheck
