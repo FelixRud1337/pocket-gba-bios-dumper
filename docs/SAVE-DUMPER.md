@@ -378,13 +378,20 @@ It runs only when the master asks for it.
 | 0 | The chip with the game answers to Flash commands, so it can be rewritten. Originals use a mask ROM, which ignores them. |
 | 1 | The logo in the cartridge header is not the usual one (only its CRC32 is in the payload). |
 | 2 | The save memory is not what the game expects: SRAM instead of Flash, a Flash chip of the wrong size, or no EEPROM. |
-| 3 | No save memory found, or an unknown Flash chip. This is no sign of a copy. |
+| 3 | No save memory found, an unknown Flash chip, or an EEPROM that looks empty. This is no sign of a copy. |
 
 For bit 0 (`cartcheck.c`) the payload sends the ID command (`AA 55 90`, also
 with the data lines D0 and D1 swapped, as many reproductions have them) and the
 CFI query (`98`), looks whether the game data changes, and switches back with
 `F0` / `FF`. Each has to work twice. Nothing is erased or programmed, and the
 addresses of the clock registers (`0xC4`..`0xC8`) are never written.
+
+For a missing EEPROM the payload reads 64 blocks with a request and once
+without. An EEPROM holds its data line still without a request; anything else
+shows the same pattern both times. If all of it is one single value (an empty
+save, or no chip), bit 3 is set instead of bit 2. Payload v0.9.0 expected ones there, but the
+chip of a genuine cartridge gave zeros, and its save began with zeros too: it
+was called a copy by mistake (fixed in v0.9.1).
 
 A copy with a mask ROM, or one that hides its Flash chip, is not found. So the
 result is "no signs of a copy", never a proof that a cartridge is genuine.

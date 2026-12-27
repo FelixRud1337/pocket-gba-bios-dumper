@@ -65,5 +65,28 @@ int main(void) {
   }
   chip = MASK_ROM;
   if (logoOk()) { printf("FAIL  wrong logo accepted\n"); bad = 1; }
+
+  // EEPROM: what is read without a request, and the save in the chip
+  static const struct { const char* name; uint8_t idle[8]; int save; int expect; } eeprom[] = {
+    {"EEPROM, line low, save of zeros", {0}, 0, 1},
+    {"EEPROM, line low, zeros at the start", {0}, 1, 0},      // a genuine cartridge, v0.9.0 was wrong
+    {"EEPROM, line low, normal save", {0}, 2, 0},
+    {"EEPROM, line high, empty save", {255, 255, 255, 255, 255, 255, 255, 255}, 3, 1},
+    {"EEPROM, line high, normal save", {255, 255, 255, 255, 255, 255, 255, 255}, 2, 0},
+    {"no EEPROM, address on the bus", {0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55}, 4, 2},
+    {"no EEPROM, other data", {1, 2, 3, 4, 5, 6, 7, 8}, 4, 2},
+  };
+  for (unsigned n = 0; n < sizeof eeprom / sizeof *eeprom; n++) {
+    uint8_t blocks[512];
+    for (int i = 0; i < 512; i++)
+      blocks[i] = eeprom[n].save == 0   ? 0
+                  : eeprom[n].save == 1 ? (i < 64 ? 0 : (uint8_t)i)
+                  : eeprom[n].save == 2 ? (uint8_t)(i * 7 + 3)
+                  : eeprom[n].save == 3 ? 0xFF
+                                        : eeprom[n].idle[i & 7];
+    int got = eepromState(eeprom[n].idle, blocks, 64);
+    printf("%s  %s: %s\n", got == eeprom[n].expect ? "PASS" : "FAIL", eeprom[n].name, got == 2 ? "missing" : got ? "unclear" : "found");
+    bad |= got != eeprom[n].expect;
+  }
   return bad;
 }

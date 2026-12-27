@@ -13,7 +13,7 @@
 #define UI_TITLE "Save Dumper"
 #endif
 #ifndef UI_TAG
-#define UI_TAG "v0.9.0"
+#define UI_TAG "v0.9.1"
 #endif
 
 #define C(rgb) ((u16)((((rgb) >> 19) & 31) | (((rgb) >> 11) & 31) << 5 | (((rgb) >> 3) & 31) << 10))

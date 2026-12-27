@@ -318,28 +318,21 @@ static u32 eepromSizeTest(void) {
   return SAVE_EEPROM_512;
 }
 
-// Is there something else (SRAM, the game itself, nothing) where the game
-// expects its EEPROM? An EEPROM needs a read request to show a block, without
-// one it answers with ones. Anything else shows the same bits every time.
-static bool eepromMissing(int type) {
-  u32 bits = type == SAVE_EEPROM_512 ? 6 : 14;
-  u8 a[8], b[8];
+// Reads the EEPROM with and without a request, see eepromState()
+#define ABSENT_BLOCKS 64
+static int eepromCheck(int type) {
+  static u8 blocks[ABSENT_BLOCKS * 8];
+  u8 idle[8] = {0};
   u16 raw[68];
-  bool ones = true;
-  eepromReadBlock(0, bits, a);
-  eepromReadBlock(1, bits, b);
+  for (u32 i = 0; i < ABSENT_BLOCKS; i++)
+    eepromReadBlock(i, type == SAVE_EEPROM_512 ? 6 : 14, &blocks[i * 8]);
   u32 ime = REG_IME;
   REG_IME = 0;
   eepromDma((const void*)EEPROM_ADDR, raw, 68);
   REG_IME = ime;
-  for (int i = 0; i < 64; i++) {
-    int bit = raw[4 + i] & 1;
-    int shift = 7 - (i & 7);
-    if (bit != ((a[i >> 3] >> shift) & 1) || bit != ((b[i >> 3] >> shift) & 1))
-      return false;
-    ones &= bit;
-  }
-  return !ones;
+  for (int i = 0; i < 64; i++)
+    idle[i >> 3] |= (u8)((raw[4 + i] & 1) << (7 - (i & 7)));
+  return eepromState(idle, blocks, ABSENT_BLOCKS);
 }
 
 // EEPROM write: request "1 0" + address + 64 data bits MSB first + "0".
@@ -790,9 +783,15 @@ static u8 checkCartridge(int type) {
   if (type == SAVE_NONE || chipClass == CHIP_FLASH_UNKNOWN)
     r |= CHECK_NOSAVE;
   else if (chipClass == CHIP_SRAM_REPRO ||
-           (chipClass == CHIP_FLASH && flashChipSize(flashMfg, flashDev) != saveSizeOf(type)) ||
-           ((type == SAVE_EEPROM_512 || type == SAVE_EEPROM_8K) && eepromMissing(type)))
+           (chipClass == CHIP_FLASH && flashChipSize(flashMfg, flashDev) != saveSizeOf(type)))
     r |= CHECK_SAVE;
+  else if (type == SAVE_EEPROM_512 || type == SAVE_EEPROM_8K) {
+    int state = eepromCheck(type);
+    if (state == EEPROM_ABSENT)
+      r |= CHECK_SAVE;
+    else if (state == EEPROM_UNCLEAR)
+      r |= CHECK_NOSAVE;
+  }
   return r;
 }
 
