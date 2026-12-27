@@ -27,6 +27,7 @@
 #include <tonc.h>
 
 #include "cartcheck.h"
+#include "compare.h"
 #include "ui.h"
 
 // --- Protocol (must match save-host/source/main.cpp) ------------------------
@@ -64,6 +65,14 @@
 #define CHECK_LOGO  0x02     // the logo in the header is not the usual one
 #define CHECK_SAVE  0x04     // the save memory is not what the game expects
 #define CHECK_NOSAVE 0x08    // no save memory found, or a Flash chip we do not know
+// Compare (v0.10.0): the Pocket sent its save like for a write, but nothing is
+// written: we look into both saves. 0xE900 | what will happen with them (CMP_JUST_LOOK,
+// ...); answer 0xE900 until it is done, then CMP_READY, or CMP_FAILED if the save
+// arrived damaged. The result is read as page CMP_PAGE.
+#define CMD_COMPARE 0xE900
+#define CMP_READY   0x80
+#define CMP_FAILED  0xC0
+#define CMP_PAGE    0x3F
 
 // Write state (low byte of RPL_STATUS). 0..100 = progress in percent.
 #define WS_IDLE        0xF0   // nothing written (yet)
@@ -145,6 +154,12 @@ static volatile u8 wState = WS_IDLE;
 
 static volatile bool checkRequested = false;
 static volatile u8 checkResult = 0;
+
+static volatile bool compareRequested = false;
+static volatile u8 compareFor = 0;
+static volatile u8 compareResult = 0;
+static CmpSide sides[2];               // cartridge, Pocket
+static u8 compareText[CMP_TEXT_SIZE];
 
 // Fast mode: set when the host asks for it, cleared by the next page request
 static volatile bool fastRequested = false;
@@ -706,6 +721,8 @@ static void serialIsr(void) {
   if (req == CMD_HELLO) {
     helloSeen = true;
     R_SIOMLT_SEND = size ? RPL_HELLO : RPL_BUSY;
+  } else if (req < PAGE_SIZE && page == CMP_PAGE) {
+    R_SIOMLT_SEND = (u16)(((req & 0x7F) << 8) | compareText[req % CMP_TEXT_SIZE]);
   } else if (req < PAGE_SIZE) {
     u32 addr = page * PAGE_SIZE + req;
     u8 value = addr < size ? served[addr] : 0xFF;
@@ -765,6 +782,12 @@ static void serialIsr(void) {
     if (size)
       checkRequested = true;
     R_SIOMLT_SEND = (u16)(CMD_CHECK | checkResult);
+  } else if ((req & 0xFFFC) == CMD_COMPARE) {
+    if (wStarted && !commitRequested && !compareRequested) {
+      compareFor = req & 3;
+      compareRequested = true;
+    }
+    R_SIOMLT_SEND = (u16)(CMD_COMPARE | compareResult);
   } else {
     R_SIOMLT_SEND = RPL_IDLE;
   }
@@ -955,6 +978,8 @@ int main(void) {
     showCrc(crc);
     showReads(same);
   }
+  bool minish = info[32] == 'B' && info[33] == 'Z' && info[34] == 'M';
+  cmpRead(&sides[0], &served[INFO_SIZE], size, minish);   // before a new save arrives there
   info[5] = same ? 1 : 0;
   put32(&info[12], crc);
 
@@ -1018,7 +1043,7 @@ int main(void) {
       fwArm = 0;
       // (little to draw: the Pocket starts to send after 50 ms)
       uiClear(ROW_1, 134);
-      uiText(COL_1, ROW_1, "Receiving the new save", INK);
+      uiText(COL_1, ROW_1, "Receiving a save", INK);
       REG_IE &= ~IRQ_SERIAL;
       REG_IME = 0;
       R_SIOCNT = 0;
@@ -1062,13 +1087,23 @@ int main(void) {
       uiFoot("Finished");
       checkResult = r;
     }
+    if (compareRequested && !compareResult) {
+      u32 crcNew = ~crcUpdate(0xFFFFFFFF, &served[INFO_SIZE], size);
+      if (crcNew == wCrc) {
+        cmpRead(&sides[1], &served[INFO_SIZE], size, minish);
+        cmpText(compareText, sides, minish, crcNew == crc, compareFor);
+      }
+      uiLines("Nothing was changed.", INK, "Look at the Pocket now.", INK);
+      barShows = 2;
+      compareResult = crcNew == wCrc ? CMP_READY : CMP_FAILED;
+    }
     // Progress of a transfer byte by byte
-    bool receiving = wStarted && !commitRequested && (wPage || wPos);
+    bool receiving = wStarted && !commitRequested && !compareRequested && (wPage || wPos);
     if (receiving || (helloShown && !done && !wStarted && !fastShown && lastRequest >= INFO_SIZE)) {
       int what = receiving ? 2 : 1;
       if (barShows != what) {
         uiClear(ROW_1 - 4, 134);
-        uiBarStart(ROW_1, receiving ? "Receiving the new save" : "Sending the save");
+        uiBarStart(ROW_1, receiving ? "Receiving a save" : "Sending the save");
         barShows = what;
       }
       uiBar(receiving ? (wPage * PAGE_SIZE + wPos) * 100 / (size ? size : 1)

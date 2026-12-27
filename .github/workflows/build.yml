@@ -53,3 +53,8 @@ jobs:
         run: |
           cc -Wall -Wextra -o /tmp/cartcheck test/cartcheck/test.c
           /tmp/cartcheck
+
+      - name: Comparison of two saves - test with made-up saves
+        run: |
+          cc -Wall -Wextra -fsanitize=address,undefined -o /tmp/compare test/compare/test.c
+          /tmp/compare

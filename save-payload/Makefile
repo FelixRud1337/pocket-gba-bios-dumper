@@ -87,7 +87,7 @@ $(OFILES_SOURCES) : $(HFILES)
 # As small as possible: the Pocket Link Tool core keeps this program in its
 # block RAM (16384 bytes = 16 blocks, it did not fit with -O2 any more). The
 # code in IWRAM (*.iwram.c, fast transfer and drawing) stays at -O2.
-main.o ui.o cartcheck.o : CFLAGS += -Os
+main.o ui.o cartcheck.o compare.o : CFLAGS += -Os
 
 -include $(DEPSDIR)/*.d
 
