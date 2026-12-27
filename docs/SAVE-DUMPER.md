@@ -397,6 +397,38 @@ A copy with a mask ROM, or one that hides its Flash chip, is not found. So the
 result is "no signs of a copy", never a proof that a cartridge is genuine.
 `test/cartcheck/test.c` tests the check with models of the chips.
 
+### Comparing two saves (payload v0.10.0)
+
+Used by the Pocket Link Tool core: which save is further, the one on the
+cartridge or the one on the Pocket? Nothing is written.
+
+1. The payload reads the cartridge as always and remembers its players.
+2. The master sends the other save like for a write (`0xFA5B` or `0x9000`,
+   then its CRC32 with `0xE000`), but no COMMIT.
+3. It asks for the comparison and reads the result as page `0x3F`:
+
+| Master sends | Slave puts into `SIOMLT_SEND` |
+|---|---|
+| `0xE900 \| d`; d = 0 only look, 1 the save shall go onto the cartridge, 2 the cartridge's save shall go to the Pocket | `0xE900` until it is done, then `0xE980`, or `0xE9C0` if the CRC32 does not match |
+| `0xA03F`, then `0x0000`..`0x007F` | the 128 bytes of the result, like the info block |
+
+A COMMIT (`0xE5A5`) afterwards writes the save that was sent; it checks the
+CRC32 again.
+
+The result holds the kind of game, the number of a message and the texts for
+the screen with their colours (`compare.h`). It is known how to read these:
+
+- **Pokemon** Ruby, Sapphire, Emerald, FireRed, LeafGreen: the newest section 0
+  (signature `0x08012025`, highest save counter) with the name and the play
+  time ([Bulbapedia](https://bulbapedia.bulbagarden.net/wiki/Save_data_structure_(Generation_III))).
+- **The Minish Cap** (game code `BZM.`): the three players with name and hearts
+  ([decompilation](https://github.com/zeldaret/tmc)). The game writes every 8
+  bytes backwards. A deleted player keeps its old data, so only the status
+  word counts.
+
+For other games only "same" or "different" is known. `test/compare/test.c`
+tests it with made-up and with random saves.
+
 ### Screens of the payload (v0.8.0)
 
 The GBA shows a title bar, one window and a line at the bottom
