@@ -11,5 +11,10 @@
 // Interrupts must be off, the code must not run from the cartridge.
 bool romIsRewritable(void);
 
+// Is there an EEPROM where the game expects one? idle: the 8 bytes read without
+// a request, blocks: the 8-byte blocks read with a request.
+enum { EEPROM_FOUND, EEPROM_UNCLEAR, EEPROM_ABSENT };
+int eepromState(const uint8_t* idle, const uint8_t* blocks, int count);
+
 // true if the logo in the cartridge header is the usual one
 bool logoOk(void);

@@ -61,6 +61,21 @@ bool romIsRewritable(void) {
   return false;
 }
 
+// An EEPROM needs a request to show a block. Without one it holds its data line
+// still: all ones or all zeros (seen on real chips and in emulators). Anything
+// else in its place (SRAM, the game itself, nothing) shows the same pattern
+// with and without a request. If everything is one single value, it can be a
+// real chip with an empty save as well as no chip: unclear.
+int eepromState(const uint8_t* idle, const uint8_t* blocks, int count) {
+  for (int i = 0; i < count * 8; i++)
+    if (blocks[i] != idle[i & 7])
+      return EEPROM_FOUND;
+  for (int i = 0; i < 8; i++)
+    if (idle[i] != idle[0] || (idle[0] != 0x00 && idle[0] != 0xFF))
+      return EEPROM_ABSENT;
+  return EEPROM_UNCLEAR;
+}
+
 // The logo itself is not in this program, only its CRC32. The bits that games
 // may use (debug flags at 0x9C, key number at 0x9E) do not count.
 bool logoOk(void) {
